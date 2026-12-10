@@ -44,15 +44,11 @@ namespace PistonBlockMod
         {
             Placeable placeable = base.CreatePlaceablePrefab();
             placeable.alwaysMovingSpriteLayer = true;
+            placeable.attachableWithGlue = true;
 
             var pb = placeable.gameObject.AddComponent<PistonBlock>();
             pb.alwaysMovingSpriteLayer = true;
-
-            var sr = placeable.transform.Find("Sprite")?.GetComponent<SpriteRenderer>();
-            if (sr != null)
-            {
-                sr.sortingLayerName = "MovingBlocks";
-            }
+            pb.attachableWithGlue = true;
 
             placeable.gameObject.AddComponent<PistonToggleController>();
             return placeable;
@@ -61,6 +57,7 @@ namespace PistonBlockMod
         public override void OnPlace(Placeable placeable, int playerNumber, bool sendEvent, bool force = false)
         {
             base.OnPlace(placeable, playerNumber, sendEvent, force);
+            placeable.attachableWithGlue = true;
             if (placeable == RealPlaceable)
             {
                 GetComponent<PistonToggleController>()?.OnBlockPlaced();
@@ -98,6 +95,7 @@ namespace PistonBlockMod
         private bool hasSavedStartPos = false;
         private float lastTriggerTime = -10f;
 
+        private readonly List<BoxCollider2D> buttonColliders = new List<BoxCollider2D>();
         private readonly List<Transform> attachedObjects = new List<Transform>();
         private readonly Dictionary<Transform, Transform> originalParents = new Dictionary<Transform, Transform>();
 
@@ -110,25 +108,22 @@ namespace PistonBlockMod
         {
             customBlock = GetComponent<PistonBlock>();
             realPlaceable = customBlock != null ? customBlock.RealPlaceable : GetComponent<Placeable>();
-
-            rb = GetComponent<Rigidbody2D>();
-            if (rb == null)
-            {
-                rb = gameObject.AddComponent<Rigidbody2D>();
-                rb.bodyType = RigidbodyType2D.Kinematic;
-                rb.useFullKinematicContacts = true;
-            }
         }
 
         private void Start()
         {
-            BoxCollider2D mainCol = null;
-            foreach (var col in GetComponentsInChildren<BoxCollider2D>(true))
+            Transform solidTransform = transform.Find("SolidCollider");
+            BoxCollider2D mainCol = solidTransform != null ? solidTransform.GetComponent<BoxCollider2D>() : null;
+
+            if (mainCol == null)
             {
-                if (!col.isTrigger)
+                foreach (var col in GetComponentsInChildren<BoxCollider2D>(true))
                 {
-                    mainCol = col;
-                    break;
+                    if (!col.isTrigger)
+                    {
+                        mainCol = col;
+                        break;
+                    }
                 }
             }
 
@@ -141,9 +136,8 @@ namespace PistonBlockMod
             float halfY = size.y * 0.5f;
             float thickness = 0.25f;
 
-            // Кнопки слева, справа и снизу; верхняя грань остаётся чистой панелью под мёд
-            CreateButtonTrigger("LeftButton", center + new Vector2(-halfX - thickness * 0.35f, 0f), new Vector2(thickness, size.y * 0.8f));
-            CreateButtonTrigger("RightButton", center + new Vector2(halfX + thickness * 0.35f, 0f), new Vector2(thickness, size.y * 0.8f));
+            CreateButtonTrigger("LeftButton", center + new Vector2(-halfX - thickness * 0.35f, -0.05f), new Vector2(thickness, size.y * 0.7f));
+            CreateButtonTrigger("RightButton", center + new Vector2(halfX + thickness * 0.35f, -0.05f), new Vector2(thickness, size.y * 0.7f));
             CreateButtonTrigger("BottomButton", center + new Vector2(0f, -halfY - thickness * 0.35f), new Vector2(size.x * 0.8f, thickness));
         }
 
@@ -158,9 +152,43 @@ namespace PistonBlockMod
             BoxCollider2D col = btnObj.AddComponent<BoxCollider2D>();
             col.isTrigger = true;
             col.size = size;
+            buttonColliders.Add(col);
 
             PistonButtonSensor sensor = btnObj.AddComponent<PistonButtonSensor>();
             sensor.controller = this;
+        }
+
+        private void SetButtonsActive(bool active)
+        {
+            for (int i = 0; i < buttonColliders.Count; i++)
+            {
+                if (buttonColliders[i] != null && buttonColliders[i].enabled != active)
+                {
+                    buttonColliders[i].enabled = active;
+                }
+            }
+        }
+
+        private void EnsureRigidbody(bool active)
+        {
+            if (active)
+            {
+                if (rb == null)
+                {
+                    rb = gameObject.AddComponent<Rigidbody2D>();
+                    rb.bodyType = RigidbodyType2D.Kinematic;
+                    rb.useFullKinematicContacts = true;
+                }
+                rb.simulated = true;
+            }
+            else
+            {
+                if (rb != null)
+                {
+                    Destroy(rb);
+                    rb = null;
+                }
+            }
         }
 
         public void OnBlockPlaced()
@@ -170,6 +198,8 @@ namespace PistonBlockMod
             hasSavedStartPos = true;
             isExtended = false;
             isMoving = false;
+            EnsureRigidbody(false);
+            SetButtonsActive(false);
         }
 
         private bool IsPlayPhase()
@@ -190,7 +220,6 @@ namespace PistonBlockMod
             if (isMoving || Time.time - lastTriggerTime < cooldown)
                 return;
 
-            // В мультиплеере решение принимает хост и рассылает всем игрокам
             if (NetworkServer.active && customBlock != null)
             {
                 CustomBlockNet.Send(PistonBlock.NetActionToggle, realPlaceable.ID, realPlaceable.ID, Vector3.zero);
@@ -217,6 +246,7 @@ namespace PistonBlockMod
                 hasSavedStartPos = true;
             }
 
+            EnsureRigidbody(true);
             AttachHoneyAndGluedBlocks();
 
             isExtended = !isExtended;
@@ -230,11 +260,17 @@ namespace PistonBlockMod
         private void FixedUpdate()
         {
             if (realPlaceable == null || !realPlaceable.Placed || realPlaceable.PickedUp || realPlaceable.Placing)
-                return;
-
-            // Если раунд окончен (фаза строительства) — возвращаем поршень на исходную позицию
-            if (!IsPlayPhase())
             {
+                SetButtonsActive(false);
+                return;
+            }
+
+            bool playPhase = IsPlayPhase();
+
+            if (!playPhase)
+            {
+                SetButtonsActive(false);
+
                 if (isMoving || isExtended)
                 {
                     DetachAllObjects();
@@ -245,11 +281,14 @@ namespace PistonBlockMod
                     {
                         transform.position = startPos;
                         transform.rotation = startRot;
-                        if (rb != null) rb.position = startPos;
                     }
                 }
+                EnsureRigidbody(false);
                 return;
             }
+
+            SetButtonsActive(true);
+            EnsureRigidbody(true);
 
             if (!isMoving) return;
 
@@ -291,12 +330,30 @@ namespace PistonBlockMod
             while (toCheck.Count > 0)
             {
                 Transform current = toCheck.Dequeue();
+                bool currentIsPiston = (current == transform);
+                HoneyPiece currentHoney = current.GetComponentInChildren<HoneyPiece>(true);
+
+                if (currentHoney != null)
+                {
+                    if (currentHoney.MainBlock != null && currentHoney.MainBlock != realPlaceable)
+                    {
+                        TryAttachRoot(currentHoney.MainBlock.transform, visited, toCheck);
+                    }
+                    if (currentHoney.transform.parent != null)
+                    {
+                        Placeable parentPlaceable = currentHoney.transform.parent.GetComponentInParent<Placeable>();
+                        if (parentPlaceable != null && parentPlaceable != realPlaceable)
+                        {
+                            TryAttachRoot(parentPlaceable.transform, visited, toCheck);
+                        }
+                    }
+                }
 
                 Bounds combinedBounds = new Bounds(current.position, Vector3.one);
                 bool hasBounds = false;
                 foreach (var c in current.GetComponentsInChildren<Collider2D>(true))
                 {
-                    if (c.isTrigger) continue;
+                    if (currentIsPiston && c.isTrigger) continue;
                     if (!hasBounds)
                     {
                         combinedBounds = c.bounds;
@@ -309,7 +366,7 @@ namespace PistonBlockMod
                 }
 
                 Vector2 checkCenter = combinedBounds.center;
-                Vector2 checkSize = (Vector2)combinedBounds.size + new Vector2(0.3f, 0.3f);
+                Vector2 checkSize = (Vector2)combinedBounds.size + new Vector2(0.35f, 0.35f);
 
                 Collider2D[] hits = Physics2D.OverlapBoxAll(checkCenter, checkSize, 0f);
                 foreach (var hit in hits)
@@ -322,23 +379,27 @@ namespace PistonBlockMod
                     Transform root = otherPlaceable.transform;
                     if (visited.Contains(root)) continue;
 
-                    // Проверяем родной компонент мёда HoneyPiece вместо поиска по имени
-                    bool isHoney = otherPlaceable.GetComponentInChildren<HoneyPiece>(true) != null ||
-                                   hit.GetComponentInParent<HoneyPiece>() != null;
+                    bool otherIsHoney = otherPlaceable.GetComponentInChildren<HoneyPiece>(true) != null ||
+                                        hit.GetComponentInParent<HoneyPiece>() != null;
 
-                    bool currentIsAttached = current != transform;
-
-                    if (isHoney || currentIsAttached)
+                    if (otherIsHoney || !currentIsPiston)
                     {
-                        visited.Add(root);
-                        attachedObjects.Add(root);
-                        originalParents[root] = root.parent;
-
-                        root.SetParent(transform, true);
-                        toCheck.Enqueue(root);
+                        TryAttachRoot(root, visited, toCheck);
                     }
                 }
             }
+        }
+
+        private void TryAttachRoot(Transform root, HashSet<Transform> visited, Queue<Transform> toCheck)
+        {
+            if (root == null || root == transform || visited.Contains(root)) return;
+
+            visited.Add(root);
+            attachedObjects.Add(root);
+            originalParents[root] = root.parent;
+            root.SetParent(transform, true);
+
+            toCheck.Enqueue(root);
         }
 
         private void DetachAllObjects()
