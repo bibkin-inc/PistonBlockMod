@@ -13,7 +13,7 @@ using System.Reflection;
 [assembly: System.Reflection.AssemblyCompanyAttribute("PistonBlockMod")]
 [assembly: System.Reflection.AssemblyConfigurationAttribute("Debug")]
 [assembly: System.Reflection.AssemblyFileVersionAttribute("1.0.0.0")]
-[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0")]
+[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+966bb41704c9b1e1015a35bab25d2e0bbde19376")]
 [assembly: System.Reflection.AssemblyProductAttribute("PistonBlockMod")]
 [assembly: System.Reflection.AssemblyTitleAttribute("PistonBlockMod")]
 [assembly: System.Reflection.AssemblyVersionAttribute("1.0.0.0")]

@@ -102,3 +102,4 @@ C:\Users\biba\Desktop\codee\Mod_chiken\PistonBlockMod\bin\Debug\net48\MonoMod.Ru
 C:\Users\biba\Desktop\codee\Mod_chiken\PistonBlockMod\obj\Debug\net48\PistonBl.D01576C7.Up2Date
 C:\Users\biba\Desktop\codee\Mod_chiken\PistonBlockMod\obj\Debug\net48\PistonBlockMod.dll
 C:\Users\biba\Desktop\codee\Mod_chiken\PistonBlockMod\obj\Debug\net48\PistonBlockMod.pdb
+C:\Users\biba\Desktop\codee\Mod_chiken\pistonblockmod\obj\Debug\net48\PistonBlockMod.sourcelink.json
