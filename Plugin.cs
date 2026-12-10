@@ -137,115 +137,136 @@ namespace PistonBlockMod
             attachedObjects.Clear();
             originalParents.Clear();
 
-            Collider2D[] hits = Physics2D.OverlapBoxAll(transform.position, new Vector2(1.3f, 1.3f), transform.eulerAngles.z);
-            foreach (var hit in hits)
-            {
-                if (hit == null || hit.transform.IsChildOf(transform) || hit.transform == transform) continue;
+            Queue<Transform> toCheck = new Queue<Transform>();
+            HashSet<Transform> visited = new HashSet<Transform>();
 
-                Placeable otherPlaceable = hit.GetComponentInParent<Placeable>();
-                if (otherPlaceable != null && otherPlaceable != placeable)
+            toCheck.Enqueue(transform);
+            visited.Add(transform);
+
+            while (toCheck.Count > 0)
+            {
+                Transform current = toCheck.Dequeue();
+
+                Bounds combinedBounds = new Bounds(current.position, Vector3.one);
+                bool hasBounds = false;
+                foreach (var c in current.GetComponentsInChildren<Collider2D>(true))
                 {
-                    string objName = otherPlaceable.name ?? "";
-                    if (objName.IndexOf("Glue", System.StringComparison.OrdinalIgnoreCase) >= 0 ||
-                        objName.IndexOf("Honey", System.StringComparison.OrdinalIgnoreCase) >= 0)
+                    if (!hasBounds)
                     {
-                        Transform glueRoot = otherPlaceable.transform;
-                        if (!attachedObjects.Contains(glueRoot))
-                        {
-                            attachedObjects.Add(glueRoot);
-                            originalParents[glueRoot] = glueRoot.parent;
-                            glueRoot.SetParent(transform, true);
-                        }
+                        combinedBounds = c.bounds;
+                        hasBounds = true;
+                    }
+                    else
+                    {
+                        combinedBounds.Encapsulate(c.bounds);
+                    }
+                }
+
+                Vector2 checkCenter = combinedBounds.center;
+                Vector2 checkSize = (Vector2)combinedBounds.size + new Vector2(0.35f, 0.35f);
+
+                Collider2D[] hits = Physics2D.OverlapBoxAll(checkCenter, checkSize, 0f);
+                foreach (var hit in hits)
+                {
+                    if (hit == null || hit.transform.IsChildOf(transform) || hit.transform == transform) continue;
+
+                    Placeable otherPlaceable = hit.GetComponentInParent<Placeable>();
+                    if (otherPlaceable == null || otherPlaceable == placeable) continue;
+
+                    Transform root = otherPlaceable.transform;
+                    if (visited.Contains(root)) continue;
+
+                    string objName = otherPlaceable.name ?? "";
+                    bool isHoney = objName.IndexOf("Glue", System.StringComparison.OrdinalIgnoreCase) >= 0 ||
+                                   objName.IndexOf("Honey", System.StringComparison.OrdinalIgnoreCase) >= 0;
+
+                    bool currentIsHoney = current != transform;
+                    if (isHoney || currentIsHoney)
+                    {
+                        visited.Add(root);
+                        attachedObjects.Add(root);
+                        originalParents[root] = root.parent;
+                        root.SetParent(transform, true);
+
+                        Debug.Log($"[PistonBlock] Прикрепил: {root.name} (isHoney={isHoney})");
+
+                        toCheck.Enqueue(root);
                     }
                 }
             }
         }
 
-        private void DetachHoneyAndGluedBlocks()
+        public void OnButtonPressed()
+        {
+            if (placeable == null || !PlacedRef(placeable) || DisabledRef(placeable))
+                return;
+
+            if (isMoving || Time.time - lastTriggerTime < cooldown)
+                return;
+
+            lastTriggerTime = Time.time;
+
+            if (!hasSavedStartPos)
+            {
+                startPos = transform.position;
+                hasSavedStartPos = true;
+            }
+
+            AttachHoneyAndGluedBlocks();
+
+            isExtended = !isExtended;
+            targetPos = isExtended
+                ? startPos + (transform.up * moveDistance)
+                : startPos;
+
+            isMoving = true;
+        }
+
+        private void FixedUpdate()
+        {
+            if (!isMoving) return;
+
+            if (placeable != null && DisabledRef(placeable))
+            {
+                DetachAllObjects();
+                isMoving = false;
+                return;
+            }
+
+            Vector3 nextPos = Vector3.MoveTowards(transform.position, targetPos, moveSpeed * Time.fixedDeltaTime);
+
+            if (rb != null)
+                rb.MovePosition(nextPos);
+            else
+                transform.position = nextPos;
+
+            if (Vector3.Distance(transform.position, targetPos) < 0.005f)
+            {
+                transform.position = targetPos;
+                if (rb != null) rb.position = targetPos;
+
+                isMoving = false;
+                DetachAllObjects();
+            }
+        }
+
+        private void DetachAllObjects()
         {
             foreach (var obj in attachedObjects)
             {
-                if (obj != null && originalParents.TryGetValue(obj, out Transform oldParent))
+                if (obj != null && originalParents.TryGetValue(obj, out Transform origParent))
                 {
-                    obj.SetParent(oldParent, true);
+                    obj.SetParent(origParent, true);
                 }
             }
             attachedObjects.Clear();
             originalParents.Clear();
         }
 
-        private bool IsPlacedAndActive()
+        private void OnDisable()
         {
-            if (placeable == null) return false;
-            return PlacedRef(placeable) && !DisabledRef(placeable) && !placeable.PickedUp && !placeable.Placing;
-        }
-
-        private bool IsPlayPhase()
-        {
-            if (!IsPlacedAndActive())
-                return false;
-
-            GameControl gameControl = LobbyManager.instance?.CurrentGameController;
-            return gameControl != null && (gameControl.Phase == GameControl.GamePhase.PLAY || gameControl.Phase == GameControl.GamePhase.SUDDENDEATH);
-        }
-
-        public void OnButtonPressed()
-        {
-            if (!IsPlayPhase()) return;
-            if (isMoving || (Time.time - lastTriggerTime < cooldown)) return;
-
-            isExtended = !isExtended;
-            isMoving = true;
-            Vector3 direction = transform.up;
-            targetPos = isExtended ? (startPos + direction * moveDistance) : startPos;
-        }
-
-        private void FixedUpdate()
-        {
-            if (placeable == null || !PlacedRef(placeable) || placeable.PickedUp || placeable.Placing)
-            {
-                if (hasSavedStartPos) DetachHoneyAndGluedBlocks();
-                hasSavedStartPos = false;
-                isMoving = false;
-                return;
-            }
-
-            if (IsPlayPhase())
-            {
-                if (!hasSavedStartPos)
-                {
-                    startPos = transform.position;
-                    targetPos = startPos;
-                    isExtended = false;
-                    isMoving = false;
-                    hasSavedStartPos = true;
-                    AttachHoneyAndGluedBlocks();
-                }
-
-                if (Vector3.Distance(transform.position, targetPos) > 0.001f)
-                {
-                    Vector3 nextPos = Vector3.MoveTowards(transform.position, targetPos, moveSpeed * Time.fixedDeltaTime);
-                    if (rb != null)
-                        rb.MovePosition(nextPos);
-                    else
-                        transform.position = nextPos;
-                }
-                else if (isMoving)
-                {
-                    transform.position = targetPos;
-                    isMoving = false;
-                    lastTriggerTime = Time.time;
-                }
-            }
-            else if (hasSavedStartPos)
-            {
-                DetachHoneyAndGluedBlocks();
-                transform.position = startPos;
-                targetPos = startPos;
-                isExtended = false;
-                isMoving = false;
-                hasSavedStartPos = false;
-            }
+            DetachAllObjects();
+            isMoving = false;
         }
     }
 
