@@ -18,16 +18,20 @@ namespace PistonBlockMod.Core
                 return;
             }
 
-            // 2. Снаряды (стрелы арбалета, шайбы, физические объекты) активируют только TriggerPiston
+            // 2. Снаряды (стрелы арбалета, шайбы, мячи) активируют только TriggerPiston
             if (controller.reactToProjectiles)
             {
-                // Игнорируем статичные блоки и мёд, чтобы поршень не срабатывал от стен и самого себя
-                if (other.GetComponentInParent<Placeable>() != null || other.GetComponentInParent<HoneyPiece>() != null)
+                // Игнорируем мёд и неподвижные поставленные блоки уровня
+                if (other.GetComponentInParent<HoneyPiece>() != null)
                     return;
 
-                // Стрелы (CrossbowArrow / Projectile), шайбы (HockeyPuck) и любые объекты с динамическим Rigidbody2D
-                Rigidbody2D otherRb = other.attachedRigidbody;
-                if (otherRb != null && otherRb.bodyType == RigidbodyType2D.Dynamic)
+                Placeable p = other.GetComponentInParent<Placeable>();
+                if (p != null && p.Placed)
+                    return;
+
+                // Стрелы арбалета, шайбы, мячи и бомбы в UCH всегда имеют Rigidbody2D
+                // (включая Kinematic у летящих стрел) или не являются поставленным Placeable
+                if (other.attachedRigidbody != null || other.GetComponent<Rigidbody2D>() != null)
                 {
                     controller.OnButtonPressed();
                 }

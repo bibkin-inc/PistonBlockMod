@@ -315,9 +315,9 @@ namespace PistonBlockMod.Core
                     bool hitIsHoney = hitHoney != null || otherPlaceable.GetComponentInChildren<HoneyPiece>(true) != null;
                     bool currentIsHoney = current.GetComponentInParent<HoneyPiece>() != null ||
                                           current.GetComponentInChildren<HoneyPiece>(true) != null;
-                    bool currentIsAttachedBlock = current != transform && !currentIsHoney;
+                    
 
-                    if (hitIsHoney || currentIsHoney || currentIsAttachedBlock)
+                    if (hitIsHoney || currentIsHoney)
                     {
                         visited.Add(root);
                         attachedObjects.Add(root);
