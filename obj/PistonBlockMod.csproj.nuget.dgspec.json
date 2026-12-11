@@ -1,17 +1,17 @@
 {
   "format": 1,
   "restore": {
-    "C:\\Users\\biba\\Desktop\\codee\\Mod_chiken\\pistonblockmod\\PistonBlockMod.csproj": {}
+    "C:\\Users\\biba\\Desktop\\codee\\Mod_chiken\\PistonBlockMod\\PistonBlockMod.csproj": {}
   },
   "projects": {
-    "C:\\Users\\biba\\Desktop\\codee\\Mod_chiken\\pistonblockmod\\PistonBlockMod.csproj": {
+    "C:\\Users\\biba\\Desktop\\codee\\Mod_chiken\\PistonBlockMod\\PistonBlockMod.csproj": {
       "version": "1.0.0",
       "restore": {
-        "projectUniqueName": "C:\\Users\\biba\\Desktop\\codee\\Mod_chiken\\pistonblockmod\\PistonBlockMod.csproj",
+        "projectUniqueName": "C:\\Users\\biba\\Desktop\\codee\\Mod_chiken\\PistonBlockMod\\PistonBlockMod.csproj",
         "projectName": "PistonBlockMod",
-        "projectPath": "C:\\Users\\biba\\Desktop\\codee\\Mod_chiken\\pistonblockmod\\PistonBlockMod.csproj",
+        "projectPath": "C:\\Users\\biba\\Desktop\\codee\\Mod_chiken\\PistonBlockMod\\PistonBlockMod.csproj",
         "packagesPath": "C:\\Users\\biba\\.nuget\\packages\\",
-        "outputPath": "C:\\Users\\biba\\Desktop\\codee\\Mod_chiken\\pistonblockmod\\obj\\",
+        "outputPath": "C:\\Users\\biba\\Desktop\\codee\\Mod_chiken\\PistonBlockMod\\obj\\",
         "projectStyle": "PackageReference",
         "configFilePaths": [
           "C:\\Users\\biba\\AppData\\Roaming\\NuGet\\NuGet.Config"

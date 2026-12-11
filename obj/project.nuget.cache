@@ -1,8 +1,8 @@
 {
   "version": 2,
-  "dgSpecHash": "4vgmO2FIptk=",
+  "dgSpecHash": "gjrdI6sRxHo=",
   "success": true,
-  "projectFilePath": "C:\\Users\\biba\\Desktop\\codee\\Mod_chiken\\pistonblockmod\\PistonBlockMod.csproj",
+  "projectFilePath": "C:\\Users\\biba\\Desktop\\codee\\Mod_chiken\\PistonBlockMod\\PistonBlockMod.csproj",
   "expectedPackageFiles": [
     "C:\\Users\\biba\\.nuget\\packages\\microsoft.netframework.referenceassemblies\\1.0.3\\microsoft.netframework.referenceassemblies.1.0.3.nupkg.sha512",
     "C:\\Users\\biba\\.nuget\\packages\\microsoft.netframework.referenceassemblies.net48\\1.0.3\\microsoft.netframework.referenceassemblies.net48.1.0.3.nupkg.sha512"
