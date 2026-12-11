@@ -1,7 +1,8 @@
 using CustomBlocks.Core;
+using PistonBlockMod.Core;
 using UnityEngine;
 
-namespace PistonBlockMod
+namespace PistonBlockMod.Blocks
 {
     public class PistonBlock : CustomBlock
     {
@@ -12,6 +13,8 @@ namespace PistonBlockMod
         public override Vector2 SpritePivot => new Vector2(0.5f, 0.5f);
 
         public const short NetActionToggle = 1;
+
+        protected virtual bool ReactToProjectiles => false;
 
         public override void FixSprite(Transform sprite_holder)
         {
@@ -35,8 +38,6 @@ namespace PistonBlockMod
             pb.alwaysMovingSpriteLayer = true;
             pb.attachableWithGlue = true;
 
-            // Ставим слой MovingBlocks и занижаем sortingOrder, чтобы мёд (HoneyPiece)
-            // всегда отрисовывался ПОВЕРХ поршня, а не под ним
             var sr = placeable.transform.Find("Sprite")?.GetComponent<SpriteRenderer>();
             if (sr != null)
             {
@@ -44,7 +45,9 @@ namespace PistonBlockMod
                 sr.sortingOrder = -2;
             }
 
-            placeable.gameObject.AddComponent<PistonController>();
+            var controller = placeable.gameObject.AddComponent<PistonController>();
+            controller.reactToProjectiles = ReactToProjectiles;
+
             return placeable;
         }
 

@@ -11,10 +11,14 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <EmbeddedResource Include="PistonBlock.png">
+    <EmbeddedResource Include="assets\PistonBlock.png">
       <LogicalName>PistonBlock.png</LogicalName>
     </EmbeddedResource>
+    <EmbeddedResource Include="assets\TriggerPistonBlock.png">
+      <LogicalName>TriggerPistonBlock.png</LogicalName>
+    </EmbeddedResource>
   </ItemGroup>
+
 
 
 

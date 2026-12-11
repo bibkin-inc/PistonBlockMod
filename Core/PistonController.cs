@@ -1,23 +1,23 @@
 using System.Collections.Generic;
 using CustomBlocks.Core;
 using HarmonyLib;
+using PistonBlockMod.Blocks;
 using UnityEngine;
 using UnityEngine.Networking;
 
-namespace PistonBlockMod
+namespace PistonBlockMod.Core
 {
     public class PistonController : MonoBehaviour
-    
     {
-        private readonly List<Transform> attachedObjects = new List<Transform>();
-        private readonly Dictionary<Transform, Transform> originalParents = new Dictionary<Transform, Transform>();
-
         private static readonly AccessTools.FieldRef<Placeable, bool> DisabledFieldRef =
             AccessTools.FieldRefAccess<Placeable, bool>("disabled");
 
         public float moveDistance = 5f;
         public float moveSpeed = 12f;
         public float cooldown = 0.4f;
+
+        // Если true — реагирует также на стрелы арбалета, шайбы и падающие физ. объекты
+        public bool reactToProjectiles = false;
 
         private PistonBlock customBlock;
         private Placeable realPlaceable;
@@ -34,6 +34,8 @@ namespace PistonBlockMod
         private float lastTriggerTime = -10f;
 
         private readonly List<BoxCollider2D> triggerColliders = new List<BoxCollider2D>();
+        private readonly List<Transform> attachedObjects = new List<Transform>();
+        private readonly Dictionary<Transform, Transform> originalParents = new Dictionary<Transform, Transform>();
 
         private bool IsPlaceableDisabled()
         {
@@ -45,7 +47,6 @@ namespace PistonBlockMod
             customBlock = GetComponent<PistonBlock>();
             realPlaceable = customBlock != null ? customBlock.RealPlaceable : GetComponent<Placeable>();
 
-            // Создаём Rigidbody2D один раз и не удаляем в рантайме, чтобы не ломать физику Placeable
             rb = GetComponent<Rigidbody2D>();
             if (rb == null)
             {
@@ -89,8 +90,6 @@ namespace PistonBlockMod
         private void CreateButtonTrigger(string name, Vector2 offset, Vector2 size)
         {
             GameObject btnObj = new GameObject(name);
-            // Слой Ignore Raycast (2), чтобы триггеры не перехватывали курсор мыши и клики по UI
-            int ignoreLayer = LayerMask.NameToLayer("Ignore Raycast");
             btnObj.layer = 0;
 
             btnObj.transform.SetParent(transform);
@@ -125,7 +124,6 @@ namespace PistonBlockMod
 
         private void FixAttachedHoneySorting()
         {
-            // Гарантируем, что мёд, наклеенный прямо на поршень, рисуется поверх него
             foreach (var honey in GetComponentsInChildren<HoneyPiece>(true))
             {
                 foreach (var sr in honey.GetComponentsInChildren<SpriteRenderer>(true))
@@ -157,7 +155,6 @@ namespace PistonBlockMod
             if (NetworkServer.active && customBlock != null)
             {
                 CustomBlockNet.Send(PistonBlock.NetActionToggle, realPlaceable.ID, realPlaceable.ID, Vector3.zero);
-                // Страховка: если пакет не запустил движение мгновенно (например, в оффлайне или локально), запускаем сами
                 if (!isMoving)
                 {
                     ExecuteToggle();
@@ -167,7 +164,6 @@ namespace PistonBlockMod
             {
                 ExecuteToggle();
             }
-
         }
 
         public void ExecuteToggle()
@@ -186,8 +182,6 @@ namespace PistonBlockMod
                 hasSavedStartPos = true;
             }
 
-            // Собираем склеенные блоки один раз в начале раунда и держим их до конца раунда,
-            // чтобы при обратном ходе блок гарантированно возвращался вместе с поршнем
             if (!hasAttachedThisRound)
             {
                 AttachHoneyAndGluedBlocks();
@@ -204,17 +198,17 @@ namespace PistonBlockMod
 
         private void FixedUpdate()
         {
-            if (realPlaceable == null || !realPlaceable.Placed || realPlaceable.PickedUp || realPlaceable.Placing)
-                return;
-
-            // В фазе строительства возвращаем поршень и всю связку на исходные места
             bool inPlay = IsPlayPhase();
             for (int i = 0; i < triggerColliders.Count; i++)
             {
                 if (triggerColliders[i] != null && triggerColliders[i].enabled != inPlay)
                     triggerColliders[i].enabled = inPlay;
             }
-            if (!IsPlayPhase())
+
+            if (realPlaceable == null || !realPlaceable.Placed || realPlaceable.PickedUp || realPlaceable.Placing)
+                return;
+
+            if (!inPlay)
             {
                 if (isMoving || isExtended || hasAttachedThisRound)
                 {
@@ -270,8 +264,6 @@ namespace PistonBlockMod
             toCheck.Enqueue(transform);
             visited.Add(transform);
 
-            // Если мёд поставили прямо на поршень, он является дочерним HoneyPiece внутри transform.
-            // Добавляем его в очередь проверки, чтобы он притянул стоящий за ним блок.
             foreach (var ownHoney in GetComponentsInChildren<HoneyPiece>(true))
             {
                 if (ownHoney != null && !visited.Contains(ownHoney.transform))
@@ -300,11 +292,10 @@ namespace PistonBlockMod
                         combinedBounds.Encapsulate(c.bounds);
                     }
                 }
-
                 Vector2 checkCenter = combinedBounds.center;
                 Vector2 checkSize = (Vector2)combinedBounds.size + new Vector2(0.25f, 0.25f);
-                Collider2D[] hits = Physics2D.OverlapBoxAll(checkCenter, checkSize, 0f);
 
+                Collider2D[] hits = Physics2D.OverlapBoxAll(checkCenter, checkSize, 0f);
                 foreach (var hit in hits)
                 {
                     if (hit == null || hit.transform.IsChildOf(transform) || hit.transform == transform) continue;
@@ -312,7 +303,6 @@ namespace PistonBlockMod
                     Placeable otherPlaceable = hit.GetComponentInParent<Placeable>();
                     if (otherPlaceable == null || otherPlaceable == realPlaceable) continue;
 
-                    // Если наткнулись на HoneyPiece внутри другого блока, берём корневой Placeable этого блока
                     HoneyPiece hitHoney = hit.GetComponentInParent<HoneyPiece>();
                     if (hitHoney != null && hitHoney.MainBlock != null && hitHoney.MainBlock != realPlaceable)
                     {
@@ -327,14 +317,12 @@ namespace PistonBlockMod
                                           current.GetComponentInChildren<HoneyPiece>(true) != null;
                     bool currentIsAttachedBlock = current != transform && !currentIsHoney;
 
-                    // Цепляем объект, если:
-                    // 1) мы нашли мёд рядом с поршнем или приклеенным блоком, ИЛИ
-                    // 2) текущий проверяемый объект сам является мёдом (тянет соседний блок)
                     if (hitIsHoney || currentIsHoney || currentIsAttachedBlock)
                     {
                         visited.Add(root);
                         attachedObjects.Add(root);
                         originalParents[root] = root.parent;
+
                         root.SetParent(transform, true);
                         toCheck.Enqueue(root);
                     }
