@@ -1,0 +1,30 @@
+PistonBlockMod source patch
+
+Changes:
+1. Blocks/PistonBlock.cs
+   The cloned prefab now receives the concrete registered CustomBlock type via
+   AddComponent(GetType()), so TriggerPistonBlock remains a TriggerPistonBlock
+   component instead of being downgraded to PistonBlock.
+
+2. Core/PistonController.cs
+   Honey-connected blocks are now discovered through each HoneyPiece's
+   GetPiecesAtAttachPoints() reverse-attachment points. This replaces the
+   previous expanded-bounds OverlapBoxAll scan, which treated the existence of
+   honey as permission to attach unrelated neighbouring blocks. The traversal
+   continues through honey on discovered blocks so multi-block glue chains can
+   still move together.
+
+Validation:
+- Confirmed against the supplied Assembly-CSharp decompilation that
+  GetPiecesAtAttachPoints() is public on Placeable, and HoneyPiece inherits it
+  through MultipiecePart -> ActiveBlock -> Placeable.
+- Confirmed the concrete block component type is used and the old OverlapBoxAll
+  broad-phase scan is absent.
+- A full compile/gameplay test was not run: this environment does not contain
+  a C# compiler or the game's managed DLLs referenced by the project file.
+
+Note:
+This patch narrows attachment to actual HoneyPiece reverse-attachment points.
+It does not yet add a placement restriction that prevents placing honey on the
+piston's three button faces; that is a separate side-validation change requiring
+in-game validation of the HoneyPiece attachment geometry.

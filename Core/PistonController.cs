@@ -4,7 +4,6 @@ using HarmonyLib;
 using PistonBlockMod.Blocks;
 using UnityEngine;
 using UnityEngine.Networking;
-//coment for winstrike
 
 namespace PistonBlockMod.Core
 {
@@ -258,76 +257,72 @@ namespace PistonBlockMod.Core
         private void AttachHoneyAndGluedBlocks()
         {
             DetachAllObjects();
+            if (realPlaceable == null)
+                return;
 
-            Queue<Transform> toCheck = new Queue<Transform>();
-            HashSet<Transform> visited = new HashSet<Transform>();
+            // Walk the actual reverse-attachment points on each HoneyPiece.
+            // The previous OverlapBox approach treated the mere presence of
+            // honey anywhere in a combined bounds as permission to attach every
+            // nearby Placeable, which made all sides of the piston act sticky.
+            Queue<HoneyPiece> honeyToCheck = new Queue<HoneyPiece>();
+            HashSet<HoneyPiece> checkedHoney = new HashSet<HoneyPiece>();
+            HashSet<Placeable> attachedPlaceables = new HashSet<Placeable>();
 
-            toCheck.Enqueue(transform);
-            visited.Add(transform);
+            EnqueueHoneyPieces(realPlaceable.transform, honeyToCheck, checkedHoney);
 
-            foreach (var ownHoney in GetComponentsInChildren<HoneyPiece>(true))
+            while (honeyToCheck.Count > 0)
             {
-                if (ownHoney != null && !visited.Contains(ownHoney.transform))
+                HoneyPiece honey = honeyToCheck.Dequeue();
+                if (honey == null)
+                    continue;
+
+                Placeable honeyParent = honey.ParentPiece;
+                Placeable[] piecesAtAttachPoints = honey.GetPiecesAtAttachPoints();
+
+                foreach (Placeable piece in piecesAtAttachPoints)
                 {
-                    visited.Add(ownHoney.transform);
-                    toCheck.Enqueue(ownHoney.transform);
+                    if (piece == null || piece == honeyParent || piece == realPlaceable)
+                        continue;
+
+                    // A honey segment is part of a MultipieceBlock. Move the
+                    // complete block rather than detaching one of its parts.
+                    Placeable blockToAttach = piece;
+                    MultipiecePart multipiecePart = piece as MultipiecePart;
+                    if (multipiecePart != null && multipiecePart.MainBlock != null)
+                        blockToAttach = multipiecePart.MainBlock;
+
+                    if (blockToAttach == null || blockToAttach == realPlaceable)
+                        continue;
+                    if (blockToAttach.transform == transform || blockToAttach.transform.IsChildOf(transform))
+                        continue;
+                    if (!attachedPlaceables.Add(blockToAttach))
+                        continue;
+
+                    Transform root = blockToAttach.transform;
+                    attachedObjects.Add(root);
+                    originalParents[root] = root.parent;
+                    root.SetParent(transform, true);
+
+                    // Continue through glue attached to the newly discovered
+                    // block, preserving multi-block chains without broad-phase
+                    // overlap searches.
+                    EnqueueHoneyPieces(root, honeyToCheck, checkedHoney);
                 }
             }
+        }
 
-            while (toCheck.Count > 0)
+        private static void EnqueueHoneyPieces(
+            Transform root,
+            Queue<HoneyPiece> queue,
+            HashSet<HoneyPiece> visited)
+        {
+            if (root == null)
+                return;
+
+            foreach (HoneyPiece honey in root.GetComponentsInChildren<HoneyPiece>(true))
             {
-                Transform current = toCheck.Dequeue();
-
-                Bounds combinedBounds = new Bounds(current.position, Vector3.one);
-                bool hasBounds = false;
-                foreach (var c in current.GetComponentsInChildren<Collider2D>(true))
-                {
-                    if (c.isTrigger && c.GetComponentInParent<HoneyPiece>() == null) continue;
-                    if (!hasBounds)
-                    {
-                        combinedBounds = c.bounds;
-                        hasBounds = true;
-                    }
-                    else
-                    {
-                        combinedBounds.Encapsulate(c.bounds);
-                    }
-                }
-                Vector2 checkCenter = combinedBounds.center;
-                Vector2 checkSize = (Vector2)combinedBounds.size + new Vector2(0.25f, 0.25f);
-
-                Collider2D[] hits = Physics2D.OverlapBoxAll(checkCenter, checkSize, 0f);
-                foreach (var hit in hits)
-                {
-                    if (hit == null || hit.transform.IsChildOf(transform) || hit.transform == transform) continue;
-
-                    Placeable otherPlaceable = hit.GetComponentInParent<Placeable>();
-                    if (otherPlaceable == null || otherPlaceable == realPlaceable) continue;
-
-                    HoneyPiece hitHoney = hit.GetComponentInParent<HoneyPiece>();
-                    if (hitHoney != null && hitHoney.MainBlock != null && hitHoney.MainBlock != realPlaceable)
-                    {
-                        otherPlaceable = hitHoney.MainBlock;
-                    }
-
-                    Transform root = otherPlaceable.transform;
-                    if (visited.Contains(root)) continue;
-
-                    bool hitIsHoney = hitHoney != null || otherPlaceable.GetComponentInChildren<HoneyPiece>(true) != null;
-                    bool currentIsHoney = current.GetComponentInParent<HoneyPiece>() != null ||
-                                          current.GetComponentInChildren<HoneyPiece>(true) != null;
-                    
-
-                    if (hitIsHoney || currentIsHoney)
-                    {
-                        visited.Add(root);
-                        attachedObjects.Add(root);
-                        originalParents[root] = root.parent;
-
-                        root.SetParent(transform, true);
-                        toCheck.Enqueue(root);
-                    }
-                }
+                if (honey != null && visited.Add(honey))
+                    queue.Enqueue(honey);
             }
         }
 

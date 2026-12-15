@@ -34,7 +34,9 @@ namespace PistonBlockMod.Blocks
             placeable.alwaysMovingSpriteLayer = true;
             placeable.attachableWithGlue = true;
 
-            var pb = placeable.gameObject.AddComponent<PistonBlock>();
+            // The prefab must carry the concrete block type that was registered
+            // (PistonBlock or TriggerPistonBlock), not always the base type.
+            var pb = (PistonBlock)placeable.gameObject.AddComponent(GetType());
             pb.alwaysMovingSpriteLayer = true;
             pb.attachableWithGlue = true;
 

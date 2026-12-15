@@ -11,7 +11,7 @@ namespace PistonBlockMod.Core
             if (controller == null || other == null) return;
             if (other.transform.IsChildOf(controller.transform) || other.transform == controller.transform) return;
 
-            // 1. Игрок активирует любой поршень.
+            // 1. Игрок активирует любой поршень
             if (other.GetComponentInParent<Character>() != null)
             {
                 controller.OnButtonPressed();
