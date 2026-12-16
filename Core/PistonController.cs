@@ -33,6 +33,15 @@ namespace PistonBlockMod.Core
         private bool hasAttachedThisRound = false;
         private float lastTriggerTime = -10f;
 
+        // UCH's CharacterRaycaster reads BaseMotion from the Placeable under
+        // the player's feet. A Harmony postfix exposes this modifier for the
+        // vanilla Placeable component that shares this GameObject.
+        private PhysicsModifier platformMotion;
+        private PhysicsModifier[] platformMotionArray;
+        private Vector2 lastMotionPosition;
+        private Vector2 motionVelocity;
+        private bool hasLastMotionPosition;
+
         private readonly List<BoxCollider2D> triggerColliders = new List<BoxCollider2D>();
         private readonly List<Transform> attachedObjects = new List<Transform>();
         private readonly Dictionary<Transform, Transform> originalParents = new Dictionary<Transform, Transform>();
@@ -54,6 +63,15 @@ namespace PistonBlockMod.Core
                 rb.bodyType = RigidbodyType2D.Kinematic;
                 rb.useFullKinematicContacts = false;
             }
+
+            platformMotion = new PhysicsModifier(
+                PhysicsModifier.ModType.BaseMotion,
+                0f,
+                Vector2.zero,
+                gameObject
+            );
+            platformMotionArray = new[] { platformMotion };
+            ResetMotionTracking();
         }
 
         private void Start()
@@ -118,6 +136,7 @@ namespace PistonBlockMod.Core
             isExtended = false;
             isMoving = false;
             hasAttachedThisRound = false;
+            ResetMotionTracking();
 
             FixAttachedHoneySorting();
         }
@@ -198,6 +217,11 @@ namespace PistonBlockMod.Core
 
         private void FixedUpdate()
         {
+            // Match the vanilla MovingPlatform approach: publish the actual
+            // displacement from the previous physics step, not the requested
+            // target displacement. CharacterRaycaster consumes this value.
+            UpdateMotionTracking();
+
             bool inPlay = IsPlayPhase();
             for (int i = 0; i < triggerColliders.Count; i++)
             {
@@ -206,7 +230,12 @@ namespace PistonBlockMod.Core
             }
 
             if (realPlaceable == null || !realPlaceable.Placed || realPlaceable.PickedUp || realPlaceable.Placing)
+            {
+                motionVelocity = Vector2.zero;
+                GetPlatformMotionModifier();
+                ResetMotionTracking();
                 return;
+            }
 
             if (!inPlay)
             {
@@ -222,6 +251,7 @@ namespace PistonBlockMod.Core
                         if (rb != null) rb.position = startPos;
                     }
 
+                    ResetMotionTracking();
                     DetachAllObjects();
                     hasAttachedThisRound = false;
                 }
@@ -236,6 +266,8 @@ namespace PistonBlockMod.Core
                 DetachAllObjects();
                 hasAttachedThisRound = false;
                 isMoving = false;
+                motionVelocity = Vector2.zero;
+                GetPlatformMotionModifier();
                 return;
             }
 
@@ -252,6 +284,64 @@ namespace PistonBlockMod.Core
                 if (rb != null) rb.position = targetPos;
                 isMoving = false;
             }
+        }
+
+        /// <summary>
+        /// Returns the same kind of BaseMotion modifier used by UCH's vanilla
+        /// MovingPlatform. The game copies this modifier into the character's
+        /// physics state each fixed step, so the player can still jump or walk
+        /// off the piston normally.
+        /// </summary>
+        public PhysicsModifier GetPlatformMotionModifier()
+        {
+            if (platformMotion == null)
+                return null;
+
+            if (motionVelocity.sqrMagnitude > 0.000001f)
+            {
+                platformMotion.Direction = motionVelocity.normalized;
+                platformMotion.Magnitude = motionVelocity.magnitude;
+            }
+            else
+            {
+                platformMotion.Direction = Vector2.zero;
+                platformMotion.Magnitude = 0f;
+            }
+
+            return platformMotion;
+        }
+
+        public PhysicsModifier[] GetPlatformMotionModifiers()
+        {
+            GetPlatformMotionModifier();
+            return platformMotionArray;
+        }
+
+        private void ResetMotionTracking()
+        {
+            lastMotionPosition = rb != null ? rb.position : (Vector2)transform.position;
+            hasLastMotionPosition = true;
+            motionVelocity = Vector2.zero;
+            GetPlatformMotionModifier();
+        }
+
+        private void UpdateMotionTracking()
+        {
+            Vector2 currentPosition = rb != null ? rb.position : (Vector2)transform.position;
+
+            if (!hasLastMotionPosition || Time.fixedDeltaTime <= 0f)
+            {
+                lastMotionPosition = currentPosition;
+                hasLastMotionPosition = true;
+                motionVelocity = Vector2.zero;
+            }
+            else
+            {
+                motionVelocity = (currentPosition - lastMotionPosition) / Time.fixedDeltaTime;
+                lastMotionPosition = currentPosition;
+            }
+
+            GetPlatformMotionModifier();
         }
 
         private void AttachHoneyAndGluedBlocks()
@@ -345,6 +435,8 @@ namespace PistonBlockMod.Core
             DetachAllObjects();
             hasAttachedThisRound = false;
             isMoving = false;
+            motionVelocity = Vector2.zero;
+            ResetMotionTracking();
         }
     }
 }

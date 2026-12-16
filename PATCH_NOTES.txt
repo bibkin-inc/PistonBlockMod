@@ -1,3 +1,4 @@
+15.12.2026
 PistonBlockMod source patch
 
 Changes:
@@ -28,3 +29,25 @@ This patch narrows attachment to actual HoneyPiece reverse-attachment points.
 It does not yet add a placement restriction that prevents placing honey on the
 piston's three button faces; that is a separate side-validation change requiring
 in-game validation of the HoneyPiece attachment geometry.
+
+3. Core/PistonController.cs and Core/PistonPhysicsPatch.cs
+   The piston now publishes the displacement velocity of its previous physics
+   step through the game's BaseMotion PhysicsModifier. Harmony postfixes expose
+   it through Placeable.GetPhysicsModifiers() and GetPhysicsModifier(), matching
+   the API used by vanilla MovingPlatform. The lookup walks up the transform
+   hierarchy so characters standing on honey-attached blocks parented under the
+   piston can inherit the same motion. The player is not parented to the piston,
+   preserving normal jump and walk-off behavior.
+
+4. Plugin.cs
+   Harmony patches are installed during plugin initialization. Plugin version
+   incremented to 1.1.1.
+
+Additional validation:
+- Confirmed in the supplied Assembly-CSharp decompilation that MovingPlatform
+  publishes BaseMotion and CharacterRaycaster applies modifiers returned by
+  Placeable.GetPhysicsModifiers(). Character adds BaseMotion to its movement
+  and handles vertical platform motion through Feet.baseVerticalMotionOfObject.
+- The code is source-reviewed only; no build or gameplay test was possible in
+  this environment. See PLAYER_TRANSPORT_CHANGE.md for the required in-game
+  test checklist.
