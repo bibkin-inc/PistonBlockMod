@@ -1,54 +1,39 @@
-15.12.2026
-PistonBlockMod source patch
-2312312уцуыйф
+PistonBlockMod source update 1.1.2
 
-Changes:
+Changes carried forward:
 1. Blocks/PistonBlock.cs
-   The cloned prefab now receives the concrete registered CustomBlock type via
-   AddComponent(GetType()), so TriggerPistonBlock remains a TriggerPistonBlock
-   component instead of being downgraded to PistonBlock.
+   CreatePlaceablePrefab adds the concrete registered CustomBlock type using
+   AddComponent(GetType()), preserving TriggerPistonBlock as its own component.
 
 2. Core/PistonController.cs
-   Honey-connected blocks are now discovered through each HoneyPiece's
-   GetPiecesAtAttachPoints() reverse-attachment points. This replaces the
-   previous expanded-bounds OverlapBoxAll scan, which treated the existence of
-   honey as permission to attach unrelated neighbouring blocks. The traversal
-   continues through honey on discovered blocks so multi-block glue chains can
-   still move together.
-
-Validation:
-- Confirmed against the supplied Assembly-CSharp decompilation that
-  GetPiecesAtAttachPoints() is public on Placeable, and HoneyPiece inherits it
-  through MultipiecePart -> ActiveBlock -> Placeable.
-- Confirmed the concrete block component type is used and the old OverlapBoxAll
-  broad-phase scan is absent.
-- A full compile/gameplay test was not run: this environment does not contain
-  a C# compiler or the game's managed DLLs referenced by the project file.
-
-Note:
-This patch narrows attachment to actual HoneyPiece reverse-attachment points.
-It does not yet add a placement restriction that prevents placing honey on the
-piston's three button faces; that is a separate side-validation change requiring
-in-game validation of the HoneyPiece attachment geometry.
+   Honey-connected blocks are discovered through HoneyPiece.GetPiecesAtAttachPoints()
+   instead of a broad OverlapBox scan. The traversal continues through further
+   HoneyPieces so multi-block glue chains can be transported.
 
 3. Core/PistonController.cs and Core/PistonPhysicsPatch.cs
-   The piston now publishes the displacement velocity of its previous physics
-   step through the game's BaseMotion PhysicsModifier. Harmony postfixes expose
-   it through Placeable.GetPhysicsModifiers() and GetPhysicsModifier(), matching
-   the API used by vanilla MovingPlatform. The lookup walks up the transform
-   hierarchy so characters standing on honey-attached blocks parented under the
-   piston can inherit the same motion. The player is not parented to the piston,
-   preserving normal jump and walk-off behavior.
+   The piston publishes its measured physics-step velocity through the game's
+   BaseMotion PhysicsModifier. Harmony postfixes expose it through both
+   Placeable.GetPhysicsModifiers() and Placeable.GetPhysicsModifier(). The
+   lookup walks up the Transform hierarchy, allowing characters standing on
+   the piston or honey-attached blocks to inherit the platform motion without
+   making the character a child of the piston.
 
-4. Plugin.cs
-   Harmony patches are installed during plugin initialization. Plugin version
-   incremented to 1.1.1.
+New in 1.1.2 — input lock and post-arrival cooldown:
+4. Core/PistonController.cs
+   - cooldown is now counted from the moment the piston reaches its target,
+     not from the original button press.
+   - Default post-arrival cooldown is 0.25 seconds.
+   - Both button input and network ExecuteToggle use the same CanAcceptTrigger
+     gate, so they cannot bypass the lock.
+   - Contacts that happen while the piston is moving or cooling down are
+     ignored, not queued. The object must leave the trigger and enter it again
+     after the lock expires to issue a new command.
 
-Additional validation:
-- Confirmed in the supplied Assembly-CSharp decompilation that MovingPlatform
-  publishes BaseMotion and CharacterRaycaster applies modifiers returned by
-  Placeable.GetPhysicsModifiers(). Character adds BaseMotion to its movement
-  and handles vertical platform motion through Feet.baseVerticalMotionOfObject.
-- The code is source-reviewed only; no build or gameplay test was possible in
-  this environment. See PLAYER_TRANSPORT_CHANGE.md for the required in-game
-  test checklist.
+Validation:
+- Source-level checks confirm the old OverlapBoxAll honey scan is absent,
+  reverse attachment points are used, the concrete CustomBlock type is added,
+  and the cooldown is assigned after isMoving becomes false.
+- The supplied Assembly-CSharp decompilation confirms Placeable's two physics
+  modifier accessors and the BaseMotion approach used by vanilla MovingPlatform.
+- No DLL was built. A C# compiler and the game's managed reference assemblies
+  are not available in this environment. In-game testing is still required.

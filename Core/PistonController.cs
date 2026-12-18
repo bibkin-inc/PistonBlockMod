@@ -14,7 +14,9 @@ namespace PistonBlockMod.Core
 
         public float moveDistance = 5f;
         public float moveSpeed = 12f;
-        public float cooldown = 0.4f;
+        // Time to wait AFTER the piston reaches its target before accepting
+        // another button contact. Contacts during movement/cooldown are ignored.
+        public float cooldown = 0.25f;
 
         // Если true — реагирует также на стрелы арбалета, шайбы и падающие физ. объекты
         public bool reactToProjectiles = false;
@@ -31,11 +33,10 @@ namespace PistonBlockMod.Core
         private bool isMoving = false;
         private bool hasSavedStartPos = false;
         private bool hasAttachedThisRound = false;
-        private float lastTriggerTime = -10f;
+        private float nextAllowedTriggerTime;
 
-        // UCH's CharacterRaycaster reads BaseMotion from the Placeable under
-        // the player's feet. A Harmony postfix exposes this modifier for the
-        // vanilla Placeable component that shares this GameObject.
+        // Expose the piston motion through UCH's native BaseMotion system so
+        // characters standing on the moving surface are carried by the game.
         private PhysicsModifier platformMotion;
         private PhysicsModifier[] platformMotionArray;
         private Vector2 lastMotionPosition;
@@ -136,6 +137,7 @@ namespace PistonBlockMod.Core
             isExtended = false;
             isMoving = false;
             hasAttachedThisRound = false;
+            nextAllowedTriggerTime = Time.time;
             ResetMotionTracking();
 
             FixAttachedHoneySorting();
@@ -168,7 +170,9 @@ namespace PistonBlockMod.Core
             if (realPlaceable.PickedUp || realPlaceable.Placing || !IsPlayPhase())
                 return;
 
-            if (isMoving || Time.time - lastTriggerTime < cooldown)
+            // No buffering: a contact that occurs while moving or waiting is
+            // discarded. It must leave the sensor and enter it again later.
+            if (!CanAcceptTrigger())
                 return;
 
             if (NetworkServer.active && customBlock != null)
@@ -190,9 +194,8 @@ namespace PistonBlockMod.Core
             if (realPlaceable == null || !realPlaceable.Placed || IsPlaceableDisabled())
                 return;
 
-            if (isMoving) return;
-
-            lastTriggerTime = Time.time;
+            if (!CanAcceptTrigger())
+                return;
 
             if (!hasSavedStartPos)
             {
@@ -215,11 +218,13 @@ namespace PistonBlockMod.Core
             isMoving = true;
         }
 
+        private bool CanAcceptTrigger()
+        {
+            return !isMoving && Time.time >= nextAllowedTriggerTime;
+        }
+
         private void FixedUpdate()
         {
-            // Match the vanilla MovingPlatform approach: publish the actual
-            // displacement from the previous physics step, not the requested
-            // target displacement. CharacterRaycaster consumes this value.
             UpdateMotionTracking();
 
             bool inPlay = IsPlayPhase();
@@ -251,9 +256,10 @@ namespace PistonBlockMod.Core
                         if (rb != null) rb.position = startPos;
                     }
 
-                    ResetMotionTracking();
                     DetachAllObjects();
                     hasAttachedThisRound = false;
+                    nextAllowedTriggerTime = Time.time;
+                    ResetMotionTracking();
                 }
                 FixAttachedHoneySorting();
                 return;
@@ -268,6 +274,8 @@ namespace PistonBlockMod.Core
                 isMoving = false;
                 motionVelocity = Vector2.zero;
                 GetPlatformMotionModifier();
+                nextAllowedTriggerTime = Time.time;
+                ResetMotionTracking();
                 return;
             }
 
@@ -283,15 +291,14 @@ namespace PistonBlockMod.Core
                 transform.position = targetPos;
                 if (rb != null) rb.position = targetPos;
                 isMoving = false;
+
+                // Start the refractory period only after the piston has arrived.
+                // This prevents late trigger contacts caused by the moving
+                // sensor boxes from immediately reversing the piston.
+                nextAllowedTriggerTime = Time.time + Mathf.Max(0f, cooldown);
             }
         }
 
-        /// <summary>
-        /// Returns the same kind of BaseMotion modifier used by UCH's vanilla
-        /// MovingPlatform. The game copies this modifier into the character's
-        /// physics state each fixed step, so the player can still jump or walk
-        /// off the piston normally.
-        /// </summary>
         public PhysicsModifier GetPlatformMotionModifier()
         {
             if (platformMotion == null)
@@ -347,18 +354,12 @@ namespace PistonBlockMod.Core
         private void AttachHoneyAndGluedBlocks()
         {
             DetachAllObjects();
-            if (realPlaceable == null)
-                return;
 
-            // Walk the actual reverse-attachment points on each HoneyPiece.
-            // The previous OverlapBox approach treated the mere presence of
-            // honey anywhere in a combined bounds as permission to attach every
-            // nearby Placeable, which made all sides of the piston act sticky.
             Queue<HoneyPiece> honeyToCheck = new Queue<HoneyPiece>();
             HashSet<HoneyPiece> checkedHoney = new HashSet<HoneyPiece>();
             HashSet<Placeable> attachedPlaceables = new HashSet<Placeable>();
 
-            EnqueueHoneyPieces(realPlaceable.transform, honeyToCheck, checkedHoney);
+            EnqueueHoneyPieces(transform, honeyToCheck, checkedHoney);
 
             while (honeyToCheck.Count > 0)
             {
@@ -366,16 +367,12 @@ namespace PistonBlockMod.Core
                 if (honey == null)
                     continue;
 
-                Placeable honeyParent = honey.ParentPiece;
                 Placeable[] piecesAtAttachPoints = honey.GetPiecesAtAttachPoints();
-
                 foreach (Placeable piece in piecesAtAttachPoints)
                 {
-                    if (piece == null || piece == honeyParent || piece == realPlaceable)
+                    if (piece == null || piece == realPlaceable)
                         continue;
 
-                    // A honey segment is part of a MultipieceBlock. Move the
-                    // complete block rather than detaching one of its parts.
                     Placeable blockToAttach = piece;
                     MultipiecePart multipiecePart = piece as MultipiecePart;
                     if (multipiecePart != null && multipiecePart.MainBlock != null)
@@ -383,19 +380,19 @@ namespace PistonBlockMod.Core
 
                     if (blockToAttach == null || blockToAttach == realPlaceable)
                         continue;
-                    if (blockToAttach.transform == transform || blockToAttach.transform.IsChildOf(transform))
+
+                    Transform root = blockToAttach.transform;
+                    if (root == transform || root.IsChildOf(transform))
                         continue;
                     if (!attachedPlaceables.Add(blockToAttach))
                         continue;
 
-                    Transform root = blockToAttach.transform;
                     attachedObjects.Add(root);
                     originalParents[root] = root.parent;
                     root.SetParent(transform, true);
 
-                    // Continue through glue attached to the newly discovered
-                    // block, preserving multi-block chains without broad-phase
-                    // overlap searches.
+                    // Follow further HoneyPieces on the newly discovered block,
+                    // preserving complete multi-block glue chains.
                     EnqueueHoneyPieces(root, honeyToCheck, checkedHoney);
                 }
             }
@@ -435,6 +432,7 @@ namespace PistonBlockMod.Core
             DetachAllObjects();
             hasAttachedThisRound = false;
             isMoving = false;
+            nextAllowedTriggerTime = Time.time;
             motionVelocity = Vector2.zero;
             ResetMotionTracking();
         }
