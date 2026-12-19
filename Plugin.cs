@@ -1,11 +1,11 @@
-﻿using BepInEx;
-using HarmonyLib;
+using BepInEx;
 using CustomBlocks.Core;
+using HarmonyLib;
 using PistonBlockMod.Blocks;
 
 namespace PistonBlockMod
 {
-    [BepInPlugin("com.biba.pistonblock", "Piston Block Mod", "1.1.2")]
+    [BepInPlugin("com.biba.pistonblock", "Piston Block Mod", "1.2.2")]
     [BepInDependency("CustomBlocks", BepInDependency.DependencyFlags.HardDependency)]
     public class Plugin : BaseUnityPlugin
     {
@@ -15,7 +15,8 @@ namespace PistonBlockMod
 
             CustomBlockRegistry.Register<PistonBlock>();
             CustomBlockRegistry.Register<TriggerPistonBlock>();
-            Logger.LogInfo("Piston Block Mod (Piston + TriggerPiston) загружен!");
+            CustomBlockRegistry.Register<ClassicPistonBlock>();
+            Logger.LogInfo("Piston Block Mod (Piston, TriggerPiston, ClassicPiston) loaded.");
         }
     }
 }

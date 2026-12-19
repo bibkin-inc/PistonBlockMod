@@ -1,39 +1,38 @@
-PistonBlockMod source update 1.1.2
+PistonBlockMod source update 1.2.2
 
-Changes carried forward:
-1. Blocks/PistonBlock.cs
-   CreatePlaceablePrefab adds the concrete registered CustomBlock type using
-   AddComponent(GetType()), preserving TriggerPistonBlock as its own component.
+Main fix:
+- Rebuilt ClassicPistonBlock so the moving head is no longer cloned from a
+  vanilla Placeable. The base remains the only independently placed/saved
+  game piece. The head is a child GameObject with SpriteRenderer, BoxCollider2D
+  and its own kinematic Rigidbody2D; it has no Placeable, PlaceableMetadata,
+  network ID or independent AllPlaceables entry.
+- The telescoping rod is also a regular child GameObject.
+- Removed the old child-Placeable lifecycle, metadata deletion and global-list
+  removal workarounds.
+- Real blocks caught by the head are attached through the base Placeable's
+  native AttachPiece/DetachPiece relationship. Their local offset relative to
+  the moving head is tracked explicitly; Placeable.relativeAttachPosition is
+  kept synchronized so the game's FixedUpdate does not snap them back.
+- The push scan includes a permanent 1x1 cover attached to the head, so the
+  cover itself becomes the pushing face and the next block row is pushed.
+- Internal collisions between the head collider and the piston base's own
+  colliders are ignored.
+- All Unity object lifetime calls are explicitly qualified as
+  UnityEngine.Object to avoid ambiguity with System.Object.
 
-2. Core/PistonController.cs
-   Honey-connected blocks are discovered through HoneyPiece.GetPiecesAtAttachPoints()
-   instead of a broad OverlapBox scan. The traversal continues through further
-   HoneyPieces so multi-block glue chains can be transported.
-
-3. Core/PistonController.cs and Core/PistonPhysicsPatch.cs
-   The piston publishes its measured physics-step velocity through the game's
-   BaseMotion PhysicsModifier. Harmony postfixes expose it through both
-   Placeable.GetPhysicsModifiers() and Placeable.GetPhysicsModifier(). The
-   lookup walks up the Transform hierarchy, allowing characters standing on
-   the piston or honey-attached blocks to inherit the platform motion without
-   making the character a child of the piston.
-
-New in 1.1.2 — input lock and post-arrival cooldown:
-4. Core/PistonController.cs
-   - cooldown is now counted from the moment the piston reaches its target,
-     not from the original button press.
-   - Default post-arrival cooldown is 0.25 seconds.
-   - Both button input and network ExecuteToggle use the same CanAcceptTrigger
-     gate, so they cannot bypass the lock.
-   - Contacts that happen while the piston is moving or cooling down are
-     ignored, not queued. The object must leave the trigger and enter it again
-     after the lock expires to issue a new command.
+Preserved:
+- Existing PistonBlock, TriggerPistonBlock, PistonController and
+  PistonButtonSensor source files are byte-identical to 1.2.1.
+- Previous BaseMotion player transport, button lock/cooldown, pause handling,
+  hockey puck activation and honey traversal remain in the project.
 
 Validation:
-- Source-level checks confirm the old OverlapBoxAll honey scan is absent,
-  reverse attachment points are used, the concrete CustomBlock type is added,
-  and the cooldown is assigned after isMoving becomes false.
-- The supplied Assembly-CSharp decompilation confirms Placeable's two physics
-  modifier accessors and the BaseMotion approach used by vanilla MovingPlatform.
-- No DLL was built. A C# compiler and the game's managed reference assemblies
-  are not available in this environment. In-game testing is still required.
+- Static checks verify the ClassicPiston head has no Placeable component or
+  PlaceableMetadata creation path and that existing piston source files are
+  unchanged.
+- Source delimiter checks and ZIP integrity checks passed.
+- No DLL was compiled or included. The game/BepInEx references and a C#
+  compiler are unavailable in this environment; in-game testing remains needed.
+- The moving head collider is disabled while the base is picked up or being
+  placed, then re-enabled after placement; internal collision ignores are
+  re-applied on re-enable.

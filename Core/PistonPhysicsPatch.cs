@@ -3,35 +3,41 @@ using HarmonyLib;
 
 namespace PistonBlockMod.Core
 {
-    // UCH's CharacterRaycaster queries the Placeable below a character's feet.
-    // The piston and its honey-attached load expose their controller's native
-    // BaseMotion modifier through these two Placeable accessors.
-    [HarmonyPatch(typeof(Placeable), nameof(Placeable.GetPhysicsModifiers))]
-    internal static class PistonGetPhysicsModifiersPatch
+    // UCH's CharacterRaycaster reads BaseMotion from the Placeable under the
+    // player's feet. Expose the custom piston motion through the same API used
+    // by vanilla MovingPlatform.
+    internal static class PistonPhysicsPatchHelper
     {
-        [HarmonyPostfix]
-        private static void Postfix(Placeable __instance, ref PhysicsModifier[] __result)
-        {
-            AddPistonMotion(__instance, ref __result);
-        }
-
-        internal static void AddPistonMotion(Placeable placeable, ref PhysicsModifier[] result)
+        internal static void AddMotion(Placeable placeable, ref PhysicsModifier[] result)
         {
             if (placeable == null)
                 return;
 
-            // Honey-attached blocks are parented under the piston while moving.
-            PistonController controller = placeable.GetComponentInParent<PistonController>();
-            if (controller == null)
-                return;
+            PhysicsModifier motion = null;
 
-            PhysicsModifier motion = controller.GetPlatformMotionModifier();
+            ClassicPistonController classic = placeable.GetComponentInParent<ClassicPistonController>();
+            if (classic != null && classic.IsMovingSurface(placeable))
+                motion = classic.GetPlatformMotionModifier();
+
+            if (motion == null)
+            {
+                PistonController platform = placeable.GetComponentInParent<PistonController>();
+                if (platform != null)
+                    motion = platform.GetPlatformMotionModifier();
+            }
+
             if (motion == null)
                 return;
 
             if (result == null || result.Length == 0)
             {
-                result = controller.GetPlatformMotionModifiers();
+                if (classic != null && classic.IsMovingSurface(placeable))
+                    result = classic.GetPlatformMotionModifiers();
+                else
+                {
+                    PistonController platform = placeable.GetComponentInParent<PistonController>();
+                    result = platform != null ? platform.GetPlatformMotionModifiers() : new[] { motion };
+                }
                 return;
             }
 
@@ -50,13 +56,23 @@ namespace PistonBlockMod.Core
         }
     }
 
+    [HarmonyPatch(typeof(Placeable), nameof(Placeable.GetPhysicsModifiers))]
+    internal static class PistonGetPhysicsModifiersPatch
+    {
+        [HarmonyPostfix]
+        private static void Postfix(Placeable __instance, ref PhysicsModifier[] __result)
+        {
+            PistonPhysicsPatchHelper.AddMotion(__instance, ref __result);
+        }
+    }
+
     [HarmonyPatch(typeof(Placeable), nameof(Placeable.GetPhysicsModifier))]
     internal static class PistonGetPhysicsModifierPatch
     {
         [HarmonyPostfix]
         private static void Postfix(Placeable __instance, ref PhysicsModifier[] __result)
         {
-            PistonGetPhysicsModifiersPatch.AddPistonMotion(__instance, ref __result);
+            PistonPhysicsPatchHelper.AddMotion(__instance, ref __result);
         }
     }
 }

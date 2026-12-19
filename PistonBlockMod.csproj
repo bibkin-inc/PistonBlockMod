@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <TargetFramework>net48</TargetFramework>
@@ -16,6 +16,15 @@
     </EmbeddedResource>
     <EmbeddedResource Include="assets\TriggerPistonBlock.png">
       <LogicalName>TriggerPistonBlock.png</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="assets\ClassicPistonBlock.png">
+      <LogicalName>ClassicPistonBlock.png</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="assets\ClassicPistonHead.png">
+      <LogicalName>ClassicPistonHead.png</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="assets\ClassicPistonRod.png">
+      <LogicalName>ClassicPistonRod.png</LogicalName>
     </EmbeddedResource>
   </ItemGroup>
 
