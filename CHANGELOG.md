@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.2.4
+- ClassicPiston head retracted and target positions are stored relative to the current base Transform, not cached world coordinates.
+- Head movement is recomputed from the moving base every physics step, allowing the base and head to move simultaneously when another piston pushes the assembly.
+- The child head Rigidbody2D is synchronized with the hierarchy Transform before movement.
+- Pushing in front of the head uses only the head's own extension delta, avoiding duplicate pushes from movement inherited from the base.
+- BaseMotion tracks the actual world displacement of the head, including movement inherited from the base.
+- Based on the user's 1.2.2 source; supersedes the earlier failed 1.2.3 attempt.
+
 ## 1.2.2
 - Rebuilt ClassicPiston so the base is the only Placeable.
 - Moving head and rod are ordinary child GameObjects; head has only SpriteRenderer, BoxCollider2D and Rigidbody2D.

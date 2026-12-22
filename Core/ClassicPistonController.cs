@@ -35,9 +35,18 @@ namespace PistonBlockMod.Core
         private BoxCollider2D headCollider;
         private SpriteRenderer rodRenderer;
 
-        private Vector2 retractedHeadPosition;
-        private Vector2 targetHeadPosition;
+        // Keep the head target in the base's local space. The base can itself
+        // be pushed by another piston while this head is moving, so a cached
+        // world-space target would become stale and pull the head back to its
+        // original spawn position.
+        private Vector3 retractedHeadLocalPosition;
+        private Vector3 targetHeadLocalPosition;
+
+        // Tracks the head's actual world displacement. This includes both the
+        // head's own extension and movement inherited from the piston base.
+        private Vector2 lastHeadWorldPosition;
         private Vector2 headVelocity;
+        private bool hasLastHeadWorldPosition;
 
         private bool isExtended;
         private bool isMoving;
@@ -112,8 +121,9 @@ namespace PistonBlockMod.Core
             if (headBody != null && headTransform != null)
             {
                 headBody.position = headTransform.position;
-                retractedHeadPosition = headBody.position;
-                targetHeadPosition = retractedHeadPosition;
+                retractedHeadLocalPosition = headTransform.localPosition;
+                targetHeadLocalPosition = retractedHeadLocalPosition;
+                ResetHeadMotionTracking();
             }
             UpdateRod();
         }
@@ -187,8 +197,8 @@ namespace PistonBlockMod.Core
             // GameObject with its own kinematic body and collider only.
             headTransform.localPosition = Vector3.up * 0.34f;
             headBody.position = headTransform.position;
-            retractedHeadPosition = headBody.position;
-            targetHeadPosition = retractedHeadPosition;
+            retractedHeadLocalPosition = headTransform.localPosition;
+            targetHeadLocalPosition = retractedHeadLocalPosition;
             isExtended = false;
             isMoving = false;
             stickyFaceCovered = false;
@@ -197,7 +207,7 @@ namespace PistonBlockMod.Core
             mustReleaseButton = false;
             MoveAttachedPiecesToHead();
             DetachTemporaryPieces();
-            ResetMotion();
+            ResetHeadMotionTracking();
             UpdateRod();
 
             if (!registeredPauseListener)
@@ -267,7 +277,7 @@ namespace PistonBlockMod.Core
                 // not pull the next block when the head retracts.
                 stickyFaceCovered = TryAttachFrontBlock(permanentCover: true);
                 isExtended = true;
-                targetHeadPosition = retractedHeadPosition + (Vector2)transform.up * moveDistance;
+                targetHeadLocalPosition = retractedHeadLocalPosition + Vector3.up * moveDistance;
             }
             else
             {
@@ -275,7 +285,7 @@ namespace PistonBlockMod.Core
                     stickyFaceCovered = TryAttachFrontBlock(permanentCover: false);
 
                 isExtended = false;
-                targetHeadPosition = retractedHeadPosition;
+                targetHeadLocalPosition = retractedHeadLocalPosition;
             }
 
             isMoving = true;
@@ -318,8 +328,7 @@ namespace PistonBlockMod.Core
 
             if (paused)
             {
-                headVelocity = Vector2.zero;
-                GetPlatformMotionModifier();
+                ResetHeadMotionTracking();
                 return;
             }
 
@@ -329,36 +338,47 @@ namespace PistonBlockMod.Core
                 return;
             }
 
-            headVelocity = Vector2.zero;
+            // The parent Placeable may have been moved by another piston since
+            // the previous physics step. Re-sync the child Rigidbody2D with its
+            // current Transform before calculating this step's head movement.
+            headBody.position = headTransform.position;
+
             if (isMoving)
             {
-                Vector2 currentPosition = headBody.position;
-                Vector2 nextPosition = Vector2.MoveTowards(currentPosition, targetHeadPosition, moveSpeed * Time.fixedDeltaTime);
-                Vector2 movementDelta = nextPosition - currentPosition;
+                Vector3 currentLocalPosition = headTransform.localPosition;
+                Vector3 nextLocalPosition = Vector3.MoveTowards(
+                    currentLocalPosition,
+                    targetHeadLocalPosition,
+                    moveSpeed * Time.fixedDeltaTime
+                );
+
+                Vector2 currentWorldPosition = headTransform.position;
+                Vector2 nextWorldPosition = transform.TransformPoint(nextLocalPosition);
+                Vector2 movementDelta = nextWorldPosition - currentWorldPosition;
 
                 if (movementDelta.sqrMagnitude > 0.000001f)
                 {
+                    // Only the head's extension delta is used to push the row
+                    // ahead. Movement inherited from the base is already
+                    // applied by the parent Transform and must not be pushed a
+                    // second time by this controller.
                     if (isExtended)
                         PushBlocksAhead(movementDelta);
 
-                    // The non-Placeable head is a separate kinematic Rigidbody2D.
-                    // Moving its transform/body does not create another game block.
-                    headBody.MovePosition(nextPosition);
-                    headTransform.position = nextPosition;
+                    headBody.MovePosition(nextWorldPosition);
+                    headTransform.localPosition = nextLocalPosition;
                     MoveAttachedPiecesToHead();
-                    headVelocity = movementDelta / Mathf.Max(Time.fixedDeltaTime, 0.0001f);
-                    GetPlatformMotionModifier();
                     Physics2D.SyncTransforms();
                 }
 
-                if (Vector2.Distance(nextPosition, targetHeadPosition) <= 0.005f)
+                if (Vector3.Distance(nextLocalPosition, targetHeadLocalPosition) <= 0.005f)
                 {
-                    headBody.position = targetHeadPosition;
-                    headTransform.position = targetHeadPosition;
+                    headTransform.localPosition = targetHeadLocalPosition;
+                    headBody.position = headTransform.position;
+                    MoveAttachedPiecesToHead();
                     Physics2D.SyncTransforms();
                     isMoving = false;
-                    headVelocity = Vector2.zero;
-                    GetPlatformMotionModifier();
+
                     nextAllowedTriggerTime = Time.time + Mathf.Max(0f, cooldown);
 
                     if (isExtended && !stickyFaceCovered)
@@ -371,6 +391,10 @@ namespace PistonBlockMod.Core
                 }
             }
 
+            // Measure the actual world-space movement after the local-space
+            // update. This reports the combined base + head motion to UCH's
+            // BaseMotion system, including when another piston pushes this one.
+            UpdateHeadMotionTracking();
             UpdateRod();
         }
 
@@ -682,16 +706,16 @@ namespace PistonBlockMod.Core
 
         private void ResetHeadToRetracted()
         {
-            headBody.position = retractedHeadPosition;
-            headTransform.position = retractedHeadPosition;
+            headTransform.localPosition = retractedHeadLocalPosition;
+            headBody.position = headTransform.position;
+            targetHeadLocalPosition = retractedHeadLocalPosition;
             MoveAttachedPiecesToHead();
             DetachTemporaryPieces();
             isExtended = false;
             isMoving = false;
             stickyFaceCovered = permanentCoverExists;
-            headVelocity = Vector2.zero;
             nextAllowedTriggerTime = Time.time;
-            GetPlatformMotionModifier();
+            ResetHeadMotionTracking();
             UpdateRod();
             Physics2D.SyncTransforms();
         }
@@ -711,8 +735,13 @@ namespace PistonBlockMod.Core
 
         public bool IsMovingSurface(Placeable placeable)
         {
-            if (placeable == null || basePlaceable == null || !isMoving)
+            if (placeable == null || basePlaceable == null)
                 return false;
+
+            bool hasMotion = isMoving || headVelocity.sqrMagnitude > 0.000001f;
+            if (!hasMotion)
+                return false;
+
             if (placeable == basePlaceable)
                 return true;
             return IsAlreadyAttached(placeable);
@@ -742,9 +771,42 @@ namespace PistonBlockMod.Core
             return platformMotionArray;
         }
 
-        private void ResetMotion()
+        private void ResetHeadMotionTracking()
         {
             headVelocity = Vector2.zero;
+            if (headTransform != null)
+            {
+                lastHeadWorldPosition = headTransform.position;
+                hasLastHeadWorldPosition = true;
+            }
+            else
+            {
+                lastHeadWorldPosition = Vector2.zero;
+                hasLastHeadWorldPosition = false;
+            }
+            GetPlatformMotionModifier();
+        }
+
+        private void UpdateHeadMotionTracking()
+        {
+            if (headTransform == null)
+            {
+                ResetHeadMotionTracking();
+                return;
+            }
+
+            Vector2 currentPosition = headTransform.position;
+            if (!hasLastHeadWorldPosition || Time.fixedDeltaTime <= 0f)
+            {
+                headVelocity = Vector2.zero;
+                hasLastHeadWorldPosition = true;
+            }
+            else
+            {
+                headVelocity = (currentPosition - lastHeadWorldPosition) / Time.fixedDeltaTime;
+            }
+
+            lastHeadWorldPosition = currentPosition;
             GetPlatformMotionModifier();
         }
 
@@ -760,13 +822,13 @@ namespace PistonBlockMod.Core
                 pauseStartedAt = Time.time;
                 if (activeButtonContacts > 0)
                     mustReleaseButton = true;
-                ResetMotion();
+                ResetHeadMotionTracking();
             }
             else if (!pauseEvent.Paused && paused)
             {
                 paused = false;
                 nextAllowedTriggerTime += Time.time - pauseStartedAt;
-                ResetMotion();
+                ResetHeadMotionTracking();
             }
         }
     }
