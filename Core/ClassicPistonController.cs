@@ -33,20 +33,21 @@ namespace PistonBlockMod.Core
         private Transform headTransform;
         private Rigidbody2D headBody;
         private BoxCollider2D headCollider;
+        private BoxCollider2D baseCollider;
+        private BoxCollider2D shaftCollider;
         private SpriteRenderer rodRenderer;
 
-        // Keep the head target in the base's local space. The base can itself
-        // be pushed by another piston while this head is moving, so a cached
-        // world-space target would become stale and pull the head back to its
-        // original spawn position.
+        // Head positions are relative to the base. The whole assembly can be
+        // pushed by another piston while this head is extending/retracting.
         private Vector3 retractedHeadLocalPosition;
         private Vector3 targetHeadLocalPosition;
 
-        // Tracks the head's actual world displacement. This includes both the
-        // head's own extension and movement inherited from the piston base.
+        // Actual world velocity includes both head extension and movement of
+        // the base to which the head is parented.
         private Vector2 lastHeadWorldPosition;
         private Vector2 headVelocity;
         private bool hasLastHeadWorldPosition;
+        private bool shaftCollisionFilterReady;
 
         private bool isExtended;
         private bool isMoving;
@@ -68,6 +69,7 @@ namespace PistonBlockMod.Core
         {
             customBlock = GetComponent<ClassicPistonBlock>();
             basePlaceable = customBlock != null ? customBlock.RealPlaceable : GetComponent<Placeable>();
+            baseCollider = GetComponent<BoxCollider2D>();
 
             headTransform = transform.Find("ClassicPistonHead");
             if (headTransform != null)
@@ -95,6 +97,7 @@ namespace PistonBlockMod.Core
             }
 
             rodRenderer = transform.Find("ClassicPistonRod")?.GetComponent<SpriteRenderer>();
+            EnsureShaftCollider();
             EnsureButtonSensors();
             UpdateRod();
         }
@@ -135,6 +138,85 @@ namespace PistonBlockMod.Core
             DetachAllMovingPieces();
             headVelocity = Vector2.zero;
             GetPlatformMotionModifier();
+        }
+
+        private void EnsureShaftCollider()
+        {
+            if (shaftCollider != null)
+                return;
+
+            GameObject blocker = new GameObject("ClassicPistonShaftCollider");
+            blocker.hideFlags = HideFlags.HideAndDontSave;
+            blocker.layer = gameObject.layer;
+            blocker.transform.SetParent(transform, false);
+            blocker.transform.localPosition = Vector3.zero;
+            blocker.transform.localRotation = Quaternion.identity;
+
+            shaftCollider = blocker.AddComponent<BoxCollider2D>();
+            shaftCollider.isTrigger = false;
+            shaftCollider.size = new Vector2(0.9f, 0.05f);
+            shaftCollider.enabled = false;
+        }
+
+        private void UpdateShaftCollider()
+        {
+            if (shaftCollider == null || headTransform == null || headCollider == null)
+                return;
+
+            shaftCollider.gameObject.layer = gameObject.layer;
+
+            float baseFront = baseCollider != null
+                ? baseCollider.offset.y + baseCollider.size.y * 0.5f
+                : 0.5f;
+            float headBack = headTransform.localPosition.y
+                + headCollider.offset.y - headCollider.size.y * 0.5f;
+            float gapLength = headBack - baseFront;
+
+            bool placedInPlay = basePlaceable != null
+                && basePlaceable.Placed
+                && !basePlaceable.PickedUp
+                && !basePlaceable.Placing
+                && IsPlayPhase();
+
+            if (!placedInPlay || gapLength <= 0.025f)
+            {
+                shaftCollider.enabled = false;
+                shaftCollisionFilterReady = false;
+                return;
+            }
+
+            // The art rod is deliberately narrow. This invisible, broad
+            // collision bridge closes the otherwise walkable slot between the
+            // base and head when the piston is extended. Placeable collisions
+            // are ignored separately so it acts as a player/world barrier
+            // without becoming an extra block in the honey/pushing assembly.
+            float baseWidth = baseCollider != null ? baseCollider.size.x : 1f;
+            float headWidth = headCollider.size.x;
+            float bridgeWidth = Mathf.Min(baseWidth * 0.96f, Mathf.Max(headWidth, baseWidth * 0.9f));
+            shaftCollider.size = new Vector2(bridgeWidth, gapLength + 0.06f);
+            shaftCollider.offset = Vector2.zero;
+            shaftCollider.transform.localPosition = new Vector3(0f, (baseFront + headBack) * 0.5f, 0f);
+            shaftCollider.enabled = true;
+        }
+
+        private void RefreshShaftCollisionIgnores()
+        {
+            if (shaftCollider == null)
+                return;
+
+            Collider2D[] colliders = UnityEngine.Object.FindObjectsOfType<Collider2D>();
+            foreach (Collider2D other in colliders)
+            {
+                if (other == null || other == shaftCollider)
+                    continue;
+
+                Placeable owner = other.GetComponentInParent<Placeable>();
+                if (owner != null || other.transform.IsChildOf(transform))
+                    Physics2D.IgnoreCollision(shaftCollider, other, true);
+            }
+
+            if (headCollider != null)
+                Physics2D.IgnoreCollision(shaftCollider, headCollider, true);
         }
 
         private void EnsureButtonSensors()
@@ -207,6 +289,7 @@ namespace PistonBlockMod.Core
             mustReleaseButton = false;
             MoveAttachedPiecesToHead();
             DetachTemporaryPieces();
+            shaftCollisionFilterReady = false;
             ResetHeadMotionTracking();
             UpdateRod();
 
@@ -320,6 +403,9 @@ namespace PistonBlockMod.Core
                     IgnoreInternalHeadCollisions();
             }
 
+            if (!inPlay || !blockIsPlaced)
+                shaftCollisionFilterReady = false;
+
             for (int i = 0; i < buttonColliders.Count; i++)
             {
                 if (buttonColliders[i] != null)
@@ -332,15 +418,15 @@ namespace PistonBlockMod.Core
                 return;
             }
 
-            if (basePlaceable == null || !basePlaceable.Placed || basePlaceable.PickedUp || basePlaceable.Placing || !inPlay)
+            if (!blockIsPlaced || !inPlay)
             {
                 ResetHeadToRetracted();
                 return;
             }
 
             // The parent Placeable may have been moved by another piston since
-            // the previous physics step. Re-sync the child Rigidbody2D with its
-            // current Transform before calculating this step's head movement.
+            // the previous physics step. Re-sync the child body to that current
+            // parent position before applying this head's own local movement.
             headBody.position = headTransform.position;
 
             if (isMoving)
@@ -354,16 +440,15 @@ namespace PistonBlockMod.Core
 
                 Vector2 currentWorldPosition = headTransform.position;
                 Vector2 nextWorldPosition = transform.TransformPoint(nextLocalPosition);
-                Vector2 movementDelta = nextWorldPosition - currentWorldPosition;
+                Vector2 headExtensionDelta = nextWorldPosition - currentWorldPosition;
 
-                if (movementDelta.sqrMagnitude > 0.000001f)
+                if (headExtensionDelta.sqrMagnitude > 0.000001f)
                 {
-                    // Only the head's extension delta is used to push the row
-                    // ahead. Movement inherited from the base is already
-                    // applied by the parent Transform and must not be pushed a
-                    // second time by this controller.
+                    // Push only by the head's own extension delta. Movement
+                    // inherited from the base has already moved the whole
+                    // child hierarchy and must not push the row a second time.
                     if (isExtended)
-                        PushBlocksAhead(movementDelta);
+                        PushBlocksAhead(headExtensionDelta);
 
                     headBody.MovePosition(nextWorldPosition);
                     headTransform.localPosition = nextLocalPosition;
@@ -378,7 +463,6 @@ namespace PistonBlockMod.Core
                     MoveAttachedPiecesToHead();
                     Physics2D.SyncTransforms();
                     isMoving = false;
-
                     nextAllowedTriggerTime = Time.time + Mathf.Max(0f, cooldown);
 
                     if (isExtended && !stickyFaceCovered)
@@ -391,11 +475,16 @@ namespace PistonBlockMod.Core
                 }
             }
 
-            // Measure the actual world-space movement after the local-space
-            // update. This reports the combined base + head motion to UCH's
-            // BaseMotion system, including when another piston pushes this one.
             UpdateHeadMotionTracking();
             UpdateRod();
+            if (blockIsPlaced && inPlay && shaftCollider != null
+                && shaftCollider.enabled && !shaftCollisionFilterReady)
+            {
+                // Ignore placed-block colliders only after the bridge collider
+                // is active; Unity may clear IgnoreCollision state on disable.
+                RefreshShaftCollisionIgnores();
+                shaftCollisionFilterReady = true;
+            }
         }
 
         private bool TryAttachFrontBlock(bool permanentCover)
@@ -731,20 +820,34 @@ namespace PistonBlockMod.Core
             rodRenderer.sortingOrder = 0;
             rodRenderer.transform.localPosition = new Vector3(0f, 0.5f + extension * 0.5f, 0f);
             rodRenderer.transform.localScale = new Vector3(0.22f, Mathf.Max(extension, 0.01f), 1f);
+            UpdateShaftCollider();
         }
 
         public bool IsMovingSurface(Placeable placeable)
         {
-            if (placeable == null || basePlaceable == null)
+            if (placeable == null || basePlaceable == null
+                || !basePlaceable.Placed || basePlaceable.PickedUp || basePlaceable.Placing)
                 return false;
 
-            bool hasMotion = isMoving || headVelocity.sqrMagnitude > 0.000001f;
-            if (!hasMotion)
-                return false;
-
-            if (placeable == basePlaceable)
+            // UCH's HoneyPiece checks IsMobileBlock while deciding whether a
+            // second honey connection may join an existing moving group. The
+            // payload remains a moving mechanism even while its piston is idle.
+            if (placeable == basePlaceable || placeable.transform.IsChildOf(basePlaceable.transform))
                 return true;
-            return IsAlreadyAttached(placeable);
+
+            for (int i = 0; i < movingPieces.Count; i++)
+            {
+                Placeable root = movingPieces[i].Piece;
+                if (root == null || root.ParentPiece != basePlaceable)
+                    continue;
+                if (placeable == root || placeable.transform.IsChildOf(root.transform))
+                    return true;
+
+                if (root.Group != null && placeable.Group == root.Group
+                    && root.Group.IsConnected(placeable) != null)
+                    return true;
+            }
+            return false;
         }
 
         public PhysicsModifier GetPlatformMotionModifier()
@@ -789,14 +892,14 @@ namespace PistonBlockMod.Core
 
         private void UpdateHeadMotionTracking()
         {
-            if (headTransform == null)
+            if (headTransform == null || Time.fixedDeltaTime <= 0f)
             {
                 ResetHeadMotionTracking();
                 return;
             }
 
             Vector2 currentPosition = headTransform.position;
-            if (!hasLastHeadWorldPosition || Time.fixedDeltaTime <= 0f)
+            if (!hasLastHeadWorldPosition)
             {
                 headVelocity = Vector2.zero;
                 hasLastHeadWorldPosition = true;

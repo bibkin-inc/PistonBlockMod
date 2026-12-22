@@ -1,12 +1,17 @@
 # Changelog
 
+## 1.2.5
+- Retained 1.2.4 local-space ClassicPiston head target and combined movement tracking.
+- ClassicPiston base and attached payload expose a zero-velocity BaseMotion modifier while stationary, so UCH's `IsMobileBlock` / `AttachmentGroup` / `HoneyPiece` logic can treat the captured block as part of a moving assembly when subsequent honey links are formed.
+- Added a runtime invisible box collider spanning the gap between base and head while extended. It follows extension and orientation, disables when retracted/not in play, and ignores other Placeable colliders so it does not become an extra block in the payload.
+- Added regression scenarios for honey chains and the horizontal shaft gap.
+
 ## 1.2.4
 - ClassicPiston head retracted and target positions are stored relative to the current base Transform, not cached world coordinates.
 - Head movement is recomputed from the moving base every physics step, allowing the base and head to move simultaneously when another piston pushes the assembly.
 - The child head Rigidbody2D is synchronized with the hierarchy Transform before movement.
 - Pushing in front of the head uses only the head's own extension delta, avoiding duplicate pushes from movement inherited from the base.
 - BaseMotion tracks the actual world displacement of the head, including movement inherited from the base.
-- Based on the user's 1.2.2 source; supersedes the earlier failed 1.2.3 attempt.
 
 ## 1.2.2
 - Rebuilt ClassicPiston so the base is the only Placeable.

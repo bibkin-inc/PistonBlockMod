@@ -1,33 +1,40 @@
-PistonBlockMod source update 1.2.4
+PistonBlockMod source update 1.2.5
 
-Main change — ClassicPiston movement relative to its current base:
-- Replaced cached world-space retracted/target head positions with local-space positions relative to the piston base.
-- The head's target is now recalculated through the base Transform each physics step. Moving the whole ClassicPiston with another piston no longer leaves the head targeting its original world-space position.
-- The head Rigidbody2D is synchronized with the child Transform before its next movement step. This accounts for the base being repositioned by another piston.
-- The head's own push displacement is kept separate from movement inherited from the base, so inherited motion is not applied to the row in front a second time.
-- Head BaseMotion now tracks actual world displacement, combining the head extension with movement inherited from its base.
-- Attached pieces remain positioned relative to the head, which itself remains positioned relative to the current base.
+Base: user's tested 1.2.2 source, with the 1.2.4 moving-base coordinate fix retained.
 
-Preserved from 1.2.2:
-- ClassicPiston base remains the only independent Placeable. The head and rod are child GameObjects.
-- Sticky head behavior and the permanent 1x1 pushing cap are unchanged.
-- PistonBlock and TriggerPistonBlock source files and their behavior are unchanged.
-- Existing trigger sensors, cooldown, pause handling, and networking action are unchanged.
+ClassicPiston coordinate/movement fix (retained):
+- Head retracted and target positions are stored relative to the current base Transform, not cached world coordinates.
+- The head target is resolved through the current base Transform every physics step, so a second piston can move the base while the head keeps extending/retracting relative to it.
+- Head Rigidbody2D is synchronized with the current child Transform before the local movement step.
+- The head pushes blocks only by its own extension delta; movement inherited from the base is not pushed a second time.
+- BaseMotion tracks actual world displacement of the head, including displacement inherited from the moving base.
 
-Version notes:
-- This is a new 1.2.4 source test revision based on the user's 1.2.2 project. It supersedes the earlier failed 1.2.3 attempt.
-- No DLL is included. Build with the local game/BepInEx/CustomBlocks references, then test in UCH.
+Honey-chain compatibility change:
+- A placed ClassicPiston base and its attached payload now continue to report a BaseMotion surface while idle (with zero velocity when stationary).
+- UCH's Placeable.IsMobileBlock uses the presence of BaseMotion, and HoneyPiece/AttachmentGroup uses this classification when deciding whether honey attachments can join a moving group.
+- This lets a block captured by the ClassicPiston be recognized as part of a mobile construction even after the head stops, so a later honey-connected block can join the same moving group.
+- The actual movement still uses the measured world velocity; reporting a stationary mobile surface does not apply movement while the piston is idle.
 
-Important in-game tests:
-1. Trigger ClassicPiston and, while its head is extending, push its base with another piston. The head should keep extending relative to the moving base.
-2. Push a ClassicPiston while its head is already extended. The head should retain its offset relative to the base.
-3. Push it while the head is retracting. Retraction should continue relative to the new base position.
-4. Repeat all three tests with the base rotated to each supported orientation.
-5. Repeat while real blocks are temporarily or permanently attached to the head.
-6. Check that a player standing on the moving head is carried by the combined movement.
-7. Confirm no block is pushed twice due to base movement and head extension occurring in the same physics step.
+Horizontal-gap collision change:
+- Added an invisible BoxCollider2D bridge between the base and head when a positive gap opens.
+- The bridge grows/shrinks with the head and follows the base's rotation and position.
+- The bridge ignores other Placeable colliders so it does not become an extra block in the piston/honey/pushing assembly; it remains solid against non-Placeable world/character colliders.
+- It is disabled when the piston is retracted, unplaced, or outside the play phase.
 
-Validation performed in this source package:
-- C# delimiter balance and stale world-coordinate field checks passed.
-- ZIP integrity will be checked after packaging.
-- A C# compiler and the target game/BepInEx assemblies are not available in this environment, so this source revision has not been compiled or run in-game.
+Unchanged:
+- PistonBlock and TriggerPistonBlock source behavior.
+- ClassicPiston remains one Placeable with child head and rod; no independent head block was added.
+- Sticky head and the normal 1x1 permanent pushing cap behavior.
+
+Important test cases:
+1. Extend ClassicPiston, let it stop, then place/attach another block with honey to the first block. Confirm it sticks and is pulled with the chain on retraction.
+2. Try the same with a chain of 3+ blocks.
+3. Try an existing honey chain when the head captures its first block.
+4. Extend horizontally and walk/fall across the base-head gap. The player should not enter/trap in the gap; jumping should not be required to escape.
+5. Repeat with all four piston orientations. Check that the shaft collider is not visually rendered and does not block ordinary placed blocks.
+6. Push the ClassicPiston base with another piston during extension, while extended, and during retraction.
+7. Confirm the player is carried by the moving head and does not slide when the head is stationary.
+
+Validation:
+- Static source checks and ZIP integrity are performed during packaging.
+- No C# compiler or target game/BepInEx assemblies are available in this environment; this source revision has not been compiled or run in-game. The above tests are needed to confirm the fixes.
