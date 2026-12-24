@@ -2,9 +2,9 @@
 
   <PropertyGroup>
     <TargetFramework>net48</TargetFramework>
-    <DeployToProfile>true</DeployToProfile>
     <AssemblyName>PistonBlockMod</AssemblyName>
     <LangVersion>latest</LangVersion>
+    <DeployToProfile>true</DeployToProfile>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     
     <!-- 1. Приоритет: параметры командной строки (-p:) или переменные среды -->

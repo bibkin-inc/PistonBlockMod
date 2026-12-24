@@ -19,6 +19,8 @@ namespace PistonBlockMod.Blocks
         // block overrides this and uses a non-sticky metal face sprite.
         protected virtual bool HasStickyHead => true;
         protected virtual string HeadSpriteAssetName => "ClassicPistonHead.png";
+        protected virtual float StrokeDistance => 1f;
+        protected virtual bool UseEaseInOut => false;
 
         public override int BasedId => 0;
         public override string BasePlaceableName => "01_1x1 Box";
@@ -100,8 +102,9 @@ namespace PistonBlockMod.Blocks
             rodRenderer.sortingOrder = 0;
 
             ClassicPistonController controller = basePlaceable.gameObject.AddComponent<ClassicPistonController>();
-            controller.moveDistance = 1f;
+            controller.moveDistance = StrokeDistance;
             controller.moveSpeed = 6f;
+            controller.useEaseInOut = UseEaseInOut;
             controller.cooldown = 0.25f;
             controller.reactToProjectiles = true;
             controller.stickyHeadEnabled = HasStickyHead;

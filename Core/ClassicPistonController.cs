@@ -20,6 +20,7 @@ namespace PistonBlockMod.Core
         public float cooldown = 0.25f;
         public bool reactToProjectiles = true;
         public bool stickyHeadEnabled = true;
+        public bool useEaseInOut;
 
         private sealed class MovingPieceLink
         {
@@ -55,7 +56,11 @@ namespace PistonBlockMod.Core
         private bool stickyFaceCovered;
         private bool paused;
         private bool registeredPauseListener;
+        private bool registeredStartPhaseListener;
         private float pauseStartedAt;
+        private Vector3 movementStartLocalPosition;
+        private float movementElapsed;
+        private float movementDuration;
         private float nextAllowedTriggerTime;
         private int activeButtonContacts;
         private bool mustReleaseButton;
@@ -128,12 +133,15 @@ namespace PistonBlockMod.Core
                 ResetHeadMotionTracking();
             }
             UpdateRod();
+            Physics2D.SyncTransforms();
         }
 
         private void OnDestroy()
         {
             if (registeredPauseListener)
                 GameEventManager.ChangeListener<PauseEvent>(this, false);
+            if (registeredStartPhaseListener)
+                GameEventManager.ChangeListener<StartPhaseEvent>(this, false);
             DetachAllMovingPieces();
             headVelocity = Vector2.zero;
             GetPlatformMotionModifier();
@@ -213,12 +221,24 @@ namespace PistonBlockMod.Core
             MoveAttachedPiecesToHead();
             DetachTemporaryPieces();
             ResetHeadMotionTracking();
+            movementStartLocalPosition = retractedHeadLocalPosition;
+            movementElapsed = 0f;
+            movementDuration = 0f;
             UpdateRod();
+            // Placeable.Place and CustomBlocks callbacks can change the base,
+            // child head and colliders in the same frame. Flush those Transform
+            // changes before UCH or this controller performs overlap queries.
+            Physics2D.SyncTransforms();
 
             if (!registeredPauseListener)
             {
                 GameEventManager.ChangeListener<PauseEvent>(this, true);
                 registeredPauseListener = true;
+            }
+            if (!registeredStartPhaseListener)
+            {
+                GameEventManager.ChangeListener<StartPhaseEvent>(this, true);
+                registeredStartPhaseListener = true;
             }
         }
 
@@ -295,7 +315,36 @@ namespace PistonBlockMod.Core
                 targetHeadLocalPosition = retractedHeadLocalPosition;
             }
 
-            isMoving = true;
+            BeginHeadMovement();
+        }
+
+        private void BeginHeadMovement()
+        {
+            if (headTransform == null)
+            {
+                isMoving = false;
+                return;
+            }
+
+            movementStartLocalPosition = headTransform.localPosition;
+            movementElapsed = 0f;
+            float distance = Vector3.Distance(movementStartLocalPosition, targetHeadLocalPosition);
+            if (useEaseInOut)
+            {
+                // SmoothStep's peak derivative is 1.5. This duration keeps the
+                // center speed near moveSpeed instead of making a 5-cell stroke
+                // disproportionately fast in its middle.
+                movementDuration = Mathf.Max(
+                    Time.fixedDeltaTime,
+                    distance * 1.5f / Mathf.Max(0.01f, moveSpeed)
+                );
+            }
+            else
+            {
+                movementDuration = 0f;
+            }
+
+            isMoving = distance > 0.005f;
         }
 
         private bool CanAcceptTrigger()
@@ -359,11 +408,24 @@ namespace PistonBlockMod.Core
             if (isMoving)
             {
                 Vector3 currentLocalPosition = headTransform.localPosition;
-                Vector3 nextLocalPosition = Vector3.MoveTowards(
-                    currentLocalPosition,
-                    targetHeadLocalPosition,
-                    moveSpeed * Time.fixedDeltaTime
-                );
+                Vector3 nextLocalPosition;
+                if (useEaseInOut)
+                {
+                    movementElapsed = Mathf.Min(movementElapsed + Time.fixedDeltaTime, movementDuration);
+                    float t = movementDuration > 0f
+                        ? Mathf.Clamp01(movementElapsed / movementDuration)
+                        : 1f;
+                    float easedT = t * t * (3f - 2f * t);
+                    nextLocalPosition = Vector3.Lerp(movementStartLocalPosition, targetHeadLocalPosition, easedT);
+                }
+                else
+                {
+                    nextLocalPosition = Vector3.MoveTowards(
+                        currentLocalPosition,
+                        targetHeadLocalPosition,
+                        moveSpeed * Time.fixedDeltaTime
+                    );
+                }
 
                 Vector2 currentWorldPosition = headTransform.position;
                 Vector2 nextWorldPosition = transform.TransformPoint(nextLocalPosition);
@@ -390,6 +452,9 @@ namespace PistonBlockMod.Core
                     MoveAttachedPiecesToHead();
                     Physics2D.SyncTransforms();
                     isMoving = false;
+                    movementElapsed = 0f;
+                    movementDuration = 0f;
+                    movementStartLocalPosition = targetHeadLocalPosition;
                     nextAllowedTriggerTime = Time.time + Mathf.Max(0f, cooldown);
 
                     if (isExtended && stickyHeadEnabled && !stickyFaceCovered)
@@ -415,6 +480,9 @@ namespace PistonBlockMod.Core
             if (permanentCoverExists || HasTemporaryAttachment())
                 return true;
 
+            // Force Unity's 2D broadphase to see the just-placed/rotated head
+            // and neighboring blocks before searching for the sticky payload.
+            Physics2D.SyncTransforms();
             Vector2 direction = transform.up;
             float angle = transform.eulerAngles.z;
             Vector2 center = (Vector2)headTransform.position + direction * 0.22f;
@@ -793,6 +861,10 @@ namespace PistonBlockMod.Core
 
         private void PushBlocksAhead(Vector2 delta)
         {
+            // Other pistons may have moved neighboring Placeables earlier in
+            // this physics frame. Sync before querying so the first activation
+            // sees the same collider positions as later activations.
+            Physics2D.SyncTransforms();
             Vector2 direction = delta.normalized;
             Vector2 perpendicular = new Vector2(-direction.y, direction.x);
             Bounds movingBounds = GetMovingAssemblyBounds();
@@ -1247,6 +1319,9 @@ namespace PistonBlockMod.Core
             headTransform.localPosition = retractedHeadLocalPosition;
             headBody.position = headTransform.position;
             targetHeadLocalPosition = retractedHeadLocalPosition;
+            movementStartLocalPosition = retractedHeadLocalPosition;
+            movementElapsed = 0f;
+            movementDuration = 0f;
             MoveAttachedPiecesToHead();
             DetachTemporaryPieces();
             isExtended = false;
@@ -1353,6 +1428,26 @@ namespace PistonBlockMod.Core
 
         public void handleEvent(global::GameEvent.GameEvent e)
         {
+            StartPhaseEvent startPhaseEvent = e as StartPhaseEvent;
+            if (startPhaseEvent != null)
+            {
+                if (startPhaseEvent.Phase == GameControl.GamePhase.PLAY
+                    || startPhaseEvent.Phase == GameControl.GamePhase.SUDDENDEATH)
+                {
+                    // Prime the base/head bodies and the 2D broadphase at the
+                    // beginning of gameplay. This avoids requiring a manual
+                    // first press on each piston to refresh its collider state.
+                    if (headTransform != null && headBody != null)
+                        headBody.position = headTransform.position;
+                    if (headCollider != null && basePlaceable != null)
+                        headCollider.enabled = basePlaceable.Placed && !basePlaceable.PickedUp && !basePlaceable.Placing;
+                    IgnoreInternalHeadCollisions();
+                    Physics2D.SyncTransforms();
+                    ResetHeadMotionTracking();
+                }
+                return;
+            }
+
             PauseEvent pauseEvent = e as PauseEvent;
             if (pauseEvent == null)
                 return;

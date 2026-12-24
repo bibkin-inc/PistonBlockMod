@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.3.0
+- Added `ClassicPistonBlock_5`: a separate sticky classic piston with a 5-cell continuous stroke. It uses SmoothStep/Ease-In-Out timing; the original `ClassicPistonBlock` remains 1 cell and `ClassicPistonBlock_2` remains the non-sticky diagnostic variant.
+- Added physics-transform synchronization after placement, at the start of PLAY/SUDDENDEATH, and before head overlap searches. This is intended to remove the need to manually activate every piston once before the first proper interaction.
+- Registered and cleaned up the `StartPhaseEvent` listener for ClassicPiston controllers.
+- Kept `<DeployToProfile>true</DeployToProfile>` in the project file so builds deploy into the configured r2modman BepInEx profile.
+- `PistonBlock` and `TriggerPistonBlock` remain unchanged.
+- Source-only revision; compile and verify in-game before treating these changes as confirmed.
+
 ## 1.2.9 (diagnostic test revision)
 - Added `ClassicPistonBlock_2` as a separate custom block; the original `ClassicPistonBlock` remains registered and keeps its sticky-head behavior.
 - `ClassicPistonBlock_2` uses a non-sticky metal head sprite and disables automatic capture/pull. It still pushes objects and pre-built honey groups through the existing group-push code.
@@ -21,8 +29,7 @@
 - Original transform and Placeable parent relationships are saved and restored when the head retracts.
 - The piston-to-payload attachment edge is split on release while preserving the payload's internal honey group and any separate piston-side group.
 - Candidate blocks already parented within their own honey group can be captured.
-- Removed machine-specific paths from the project file; build paths are configurable and profile deployment is opt-in.
-- Based on 1.2.6; no 5-block variant is added yet.
+- Removed machine-specific paths from the project file; build paths are configurable.
 
 ## 1.2.6
 - Reverted the 1.2.5 shaft collider and persistent mobile classification.
