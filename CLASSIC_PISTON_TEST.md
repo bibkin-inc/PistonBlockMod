@@ -1,42 +1,38 @@
-# Classic piston test checklist — 1.2.5
+# ClassicPiston test checklist — 1.2.8 test revision
 
-The ClassicPiston base is the only independently placed/saved game piece. Its moving head and rod are child GameObjects. The head has a SpriteRenderer, BoxCollider2D and a kinematic Rigidbody2D, but no Placeable component or independent save entry. The invisible shaft bridge is a child BoxCollider2D, not a Placeable.
+## Existing behavior regression
+1. Place the ClassicPiston in all supported orientations. It must appear as one block and not crash.
+2. Verify player and projectile activation.
+3. Verify the head and rod extend/retract while the base remains fixed during its own stroke.
+4. Push the ClassicPiston base with another piston during extension, at full extension, and during retraction. The head must preserve its offset and continue moving relative to the base.
+5. Place a normal 1x1 block in front of the retracted head as a cover. The piston must push blocks beyond it and leave pushed blocks at their new positions after retraction.
 
-## Basic behavior
-1. Confirm the ClassicPiston appears once in the inventory and on the placement cursor.
-2. Place it on the map. There must be no second item or second Placeable lifecycle.
-3. Trigger it in all four orientations and confirm only the head/rod move while the base remains fixed during its own stroke.
-4. Stand on the head while it moves and check that platform motion is inherited.
-5. Put a normal 1x1 block against the retracted head. It should stay attached to the head as a cover; the head should push the next blocks without pulling them back on retraction.
-6. With no cover, let the head reach a block at full extension. The block should be pulled back by the sticky head and released when the head retracts.
-7. Test pushing multiple adjacent blocks and a fixed set piece.
-8. Test player and projectile activation, including the hockey puck.
-9. Pause with Escape during extension and retraction, then resume.
-10. Pick up and replace the piston with a permanent 1x1 cover already attached; the cover should remain aligned with the head.
-11. Save, leave and reload a level containing the ClassicPiston and any blocks attached to its head.
+## Honey chain attachment/release — 1.2.8 focus
+6. Place one block in front of the head. Extend so the head catches it. Retract and confirm it follows the head all the way back and is released at the retracted position.
+7. Repeat with a block that already has one or more blocks attached to it with honey. The entire honey group must follow the head on extension and return, not just the first block.
+8. With the first block caught by the head, add a honey-linked block to its side if the game phase permits. Confirm the new block joins the same moving chain.
+9. Add a second/third honey link and verify the chain moves as one group.
+10. After retraction, verify the payload's internal honey links remain intact, while the payload is no longer attached to the piston base.
+11. Repeat tests 6–10 with the permanent 1x1 cover. It and its own honey-connected pieces should remain with the head and continue to push rather than pull.
+12. Test payloads with Rigidbody2D components and blocks that were already parented to another Placeable before capture.
+13. While the head is holding a payload at full extension, attach another ordinary block to the captured block with honey. Confirm the new block joins the head's movement and is released with the payload after retraction.
+14. Repeat with a two- or three-link chain added after the first block has already been captured. Confirm no link remains behind at the piston base.
+15. Push a pre-existing honey group with the head. Confirm every member moves exactly once, including members nested under another Placeable.
+16. Verify piston-side honey attachments (on the three button sides) remain with the base when a temporary head payload is released.
 
-## 1.2.4 coordinate regression tests
-12. Start extending the ClassicPiston, then push its base with a second piston before the head reaches full extension. The head should continue its stroke relative to the moving base; it must not travel toward its original world-space position.
-13. Fully extend the ClassicPiston, then push the base with another piston. The head, rod and any attached blocks must move with the base, preserving their relative offsets.
-14. Start retracting, then push the base before the head reaches its retracted position. Retraction should continue relative to the new base position.
-15. Repeat tests 12–14 with the ClassicPiston rotated in each supported orientation.
+## Portability/build
+17. Build on another machine by setting UCH_GAME_DIR and BEPINEX_DIR, or passing -p:GameDir and -p:BepInExDir.
+18. Confirm build does not copy into any profile unless -p:DeployToProfile=true is supplied.
 
-## 1.2.5 honey-chain tests
-16. Let the ClassicPiston capture one block and come to a stop. Then place/attach a second block using honey to the captured block. Confirm the second block actually joins the honey attachment group rather than merely being pushed on contact.
-17. Activate retraction. The full honey-connected chain should follow the head while it returns, not leave the second block behind.
-18. Repeat with three or more blocks in a chain.
-19. Repeat with an existing honey chain already connected before the head captures the first block.
-20. Test permanent 1x1 cap and temporary sticky payload separately; the cap should remain with the head while temporary payload should release at the end of return, preserving its own honey links.
+## Future, not implemented in 1.2.8
+- Add a separate ClassicPiston variant with a 5-block stroke. Keep the current one-block ClassicPiston unchanged.
 
-## 1.2.5 shaft-gap tests
-21. Rotate the ClassicPiston horizontally and fully extend it. Walk over the gap between base and head from both directions. The player must not fall into the gap or become trapped there.
-22. Repeat tests 21 with the other three orientations.
-23. Confirm the invisible shaft bridge is absent when fully retracted and does not visually render.
-24. Push placed blocks near/along the shaft and confirm the bridge does not block them or become part of the honey/pushing payload.
-25. Verify the player can stand and move naturally across the bridge without being launched or snagged.
 
-## Combined movement tests
-26. While another piston pushes the ClassicPiston and its head is moving, stand on the head and verify the combined movement is inherited without unexpected sliding or a duplicated push.
-27. Make two pistons push each other and verify they do not split apart or return the head to an earlier position. Also note any collision penetration or jitter.
+## `ClassicPistonBlock_2` diagnostic tests
 
-No DLL is included. Build the source with the same game/BepInEx references used by the project. This revision has not been compiled or tested in-game in the current environment; the checklist above is required before treating the fixes as confirmed.
+19. Confirm both `ClassicPistonBlock` and `ClassicPistonBlock_2` appear in the block list; the original block must retain its built-in sticky behavior.
+20. Place `ClassicPistonBlock_2`, put a vanilla 1x1 block immediately in front of its retracted head, and attach one more block to that 1x1 block with honey before activating the piston.
+21. Add a third block to the same honey group and repeat. Confirm the piston pushes the whole pre-built honey group forward and leaves it in place when the head retracts.
+22. Compare with the original `ClassicPistonBlock`: it should still automatically capture/pull the block in front of its head.
+
+Note: the moving head itself is not a vanilla `Placeable`, so vanilla honey cannot be placed directly on the head. In this diagnostic variant, use the ordinary 1x1 block as the honey attachment surface.

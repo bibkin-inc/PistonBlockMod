@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using CustomBlocks.Core;
 using PistonBlockMod.Core;
 using UnityEngine;
@@ -11,8 +12,13 @@ namespace PistonBlockMod.Blocks
     public class ClassicPistonBlock : CustomBlock
     {
         private static Sprite bodySprite;
-        private static Sprite headSprite;
+        private static readonly Dictionary<string, Sprite> headSprites = new Dictionary<string, Sprite>();
         private static Sprite rodSprite;
+
+        // Variant hook: the original ClassicPiston remains sticky. The _2 test
+        // block overrides this and uses a non-sticky metal face sprite.
+        protected virtual bool HasStickyHead => true;
+        protected virtual string HeadSpriteAssetName => "ClassicPistonHead.png";
 
         public override int BasedId => 0;
         public override string BasePlaceableName => "01_1x1 Box";
@@ -98,6 +104,7 @@ namespace PistonBlockMod.Blocks
             controller.moveSpeed = 6f;
             controller.cooldown = 0.25f;
             controller.reactToProjectiles = true;
+            controller.stickyHeadEnabled = HasStickyHead;
 
             block.attachableWithGlue = false;
             return basePlaceable;
@@ -127,19 +134,20 @@ namespace PistonBlockMod.Blocks
 
         private Sprite GetHeadSprite()
         {
-            if (headSprite == null)
-            {
-                Texture2D texture = CreateTexture(ReadAsset("ClassicPistonHead.png"), "ClassicPistonHead");
-                headSprite = Sprite.Create(
-                    texture,
-                    new Rect(0f, 0f, texture.width, texture.height),
-                    new Vector2(0.5f, 0.5f),
-                    100f
-                );
-                UnityEngine.Object.DontDestroyOnLoad(texture);
-                UnityEngine.Object.DontDestroyOnLoad(headSprite);
-            }
-            return headSprite;
+            if (headSprites.TryGetValue(HeadSpriteAssetName, out Sprite cached) && cached != null)
+                return cached;
+
+            Texture2D texture = CreateTexture(ReadAsset(HeadSpriteAssetName), HeadSpriteAssetName);
+            Sprite created = Sprite.Create(
+                texture,
+                new Rect(0f, 0f, texture.width, texture.height),
+                new Vector2(0.5f, 0.5f),
+                100f
+            );
+            UnityEngine.Object.DontDestroyOnLoad(texture);
+            UnityEngine.Object.DontDestroyOnLoad(created);
+            headSprites[HeadSpriteAssetName] = created;
+            return created;
         }
 
         private Sprite GetRodSprite()

@@ -2,12 +2,31 @@
 
   <PropertyGroup>
     <TargetFramework>net48</TargetFramework>
+    <DeployToProfile>true</DeployToProfile>
     <AssemblyName>PistonBlockMod</AssemblyName>
     <LangVersion>latest</LangVersion>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     
-    <GameDir>F:\SteamLibrary\steamapps\common\Ultimate Chicken Horse</GameDir>
-    <BepInExDir>C:\Users\biba\AppData\Roaming\r2modmanPlus-local\UltimateChickenHorse\profiles\my DEv\BepInEx</BepInExDir>
+    <!-- 1. Приоритет: параметры командной строки (-p:) или переменные среды -->
+    <GameDir Condition="'$(GameDir)' == ''">$(UCH_GAME_DIR)</GameDir>
+    <BepInExDir Condition="'$(BepInExDir)' == ''">$(BEPINEX_DIR)</BepInExDir>
+
+    <!-- 2. Автопоиск папки с игрой в стандартных библиотеках Steam -->
+        <!-- 2. Автопоиск папки с игрой через реестр Windows (найдет на любом диске, включая F:) -->
+    <GameDir Condition="'$(GameDir)' == ''">$([MSBuild]::GetRegistryValueFromView('HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Steam App 386940', 'InstallLocation', null, RegistryView.Registry64, RegistryView.Registry32))</GameDir>
+
+    <!-- Запасной поиск по популярным дискам, если запись в реестре отсутствует -->
+    <GameDir Condition="'$(GameDir)' == '' and Exists('C:\Program Files (x86)\Steam\steamapps\common\Ultimate Chicken Horse')">C:\Program Files (x86)\Steam\steamapps\common\Ultimate Chicken Horse</GameDir>
+    <GameDir Condition="'$(GameDir)' == '' and Exists('D:\SteamLibrary\steamapps\common\Ultimate Chicken Horse')">D:\SteamLibrary\steamapps\common\Ultimate Chicken Horse</GameDir>
+    <GameDir Condition="'$(GameDir)' == '' and Exists('E:\SteamLibrary\steamapps\common\Ultimate Chicken Horse')">E:\SteamLibrary\steamapps\common\Ultimate Chicken Horse</GameDir>
+    <GameDir Condition="'$(GameDir)' == '' and Exists('F:\SteamLibrary\steamapps\common\Ultimate Chicken Horse')">F:\SteamLibrary\steamapps\common\Ultimate Chicken Horse</GameDir>
+
+    <!-- 3. Автопоиск BepInEx: сначала внутри папки игры, затем в стандартном профиле r2modman / Thunderstore -->
+        <!-- 3. Автопоиск BepInEx: проверяем ваш профиль 'my DEv', затем стандартный 'Default' и папку игры -->
+    <BepInExDir Condition="'$(BepInExDir)' == '' and Exists('$(APPDATA)\r2modmanPlus-local\UltimateChickenHorse\profiles\my DEv\BepInEx')">$(APPDATA)\r2modmanPlus-local\UltimateChickenHorse\profiles\my DEv\BepInEx</BepInExDir>
+    <BepInExDir Condition="'$(BepInExDir)' == '' and Exists('$(APPDATA)\r2modmanPlus-local\UltimateChickenHorse\profiles\Default\BepInEx')">$(APPDATA)\r2modmanPlus-local\UltimateChickenHorse\profiles\Default\BepInEx</BepInExDir>
+    <BepInExDir Condition="'$(BepInExDir)' == '' and '$(GameDir)' != '' and Exists('$(GameDir)\BepInEx')">$(GameDir)\BepInEx</BepInExDir>
+
   </PropertyGroup>
 
   <ItemGroup>
@@ -23,15 +42,14 @@
     <EmbeddedResource Include="assets\ClassicPistonHead.png">
       <LogicalName>ClassicPistonHead.png</LogicalName>
     </EmbeddedResource>
+    <EmbeddedResource Include="assets\ClassicPistonHead_2.png">
+      <LogicalName>ClassicPistonHead_2.png</LogicalName>
+    </EmbeddedResource>
     <EmbeddedResource Include="assets\ClassicPistonRod.png">
       <LogicalName>ClassicPistonRod.png</LogicalName>
     </EmbeddedResource>
   </ItemGroup>
-
-
-
-
-
+    
   <ItemGroup>
     <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
   </ItemGroup>
@@ -39,34 +57,49 @@
   <ItemGroup>
     <Reference Include="CustomBlocksMod">
       <HintPath>$(BepInExDir)\plugins\CustomBlocksMod.dll</HintPath>
+      <Private>false</Private>
     </Reference>
     <Reference Include="BepInEx">
       <HintPath>$(BepInExDir)\core\BepInEx.dll</HintPath>
+      <Private>false</Private>
     </Reference>
     <Reference Include="0Harmony">
       <HintPath>$(BepInExDir)\core\0Harmony.dll</HintPath>
+      <Private>false</Private>
     </Reference>
     <Reference Include="Assembly-CSharp">
       <HintPath>$(GameDir)\UltimateChickenHorse_Data\Managed\Assembly-CSharp.dll</HintPath>
+      <Private>false</Private>
     </Reference>
     <Reference Include="UnityEngine">
       <HintPath>$(GameDir)\UltimateChickenHorse_Data\Managed\UnityEngine.dll</HintPath>
+      <Private>false</Private>
     </Reference>
     <Reference Include="UnityEngine.CoreModule">
       <HintPath>$(GameDir)\UltimateChickenHorse_Data\Managed\UnityEngine.CoreModule.dll</HintPath>
+      <Private>false</Private>
     </Reference>
     <Reference Include="UnityEngine.Physics2DModule">
       <HintPath>$(GameDir)\UltimateChickenHorse_Data\Managed\UnityEngine.Physics2DModule.dll</HintPath>
+      <Private>false</Private>
     </Reference>
     <Reference Include="UnityEngine.ImageConversionModule">
       <HintPath>$(GameDir)\UltimateChickenHorse_Data\Managed\UnityEngine.ImageConversionModule.dll</HintPath>
+      <Private>false</Private>
     </Reference>
     <Reference Include="com.unity.multiplayer-hlapi.Runtime">
       <HintPath>$(GameDir)\UltimateChickenHorse_Data\Managed\com.unity.multiplayer-hlapi.Runtime.dll</HintPath>
+      <Private>false</Private>
     </Reference>
   </ItemGroup>
 
-  <Target Name="CopyModToProfile" AfterTargets="Build">
+  <Target Name="ValidateGamePaths" BeforeTargets="ResolveReferences">
+    <Error Condition="'$(GameDir)' == '' or !Exists('$(GameDir)')" Text="Папка Ultimate Chicken Horse не найдена. Укажите UCH_GAME_DIR или передайте -p:GameDir=..." />
+    <Error Condition="'$(BepInExDir)' == '' or !Exists('$(BepInExDir)')" Text="Папка BepInEx не найдена. Укажите BEPINEX_DIR или передайте -p:BepInExDir=..." />
+  </Target>
+
+  <Target Name="CopyModToProfile" AfterTargets="Build"
+          Condition="'$(DeployToProfile)' == 'true' and '$(BepInExDir)' != '' and Exists('$(BepInExDir)\plugins')">
     <Copy SourceFiles="$(TargetPath)" DestinationFolder="$(BepInExDir)\plugins\" />
   </Target>
 

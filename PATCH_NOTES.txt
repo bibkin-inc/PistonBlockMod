@@ -1,40 +1,19 @@
-PistonBlockMod source update 1.2.5
+PistonBlockMod 1.2.9 — ClassicPistonBlock_2 diagnostic variant
 
-Base: user's tested 1.2.2 source, with the 1.2.4 moving-base coordinate fix retained.
+Added:
+- `ClassicPistonBlock_2`, registered alongside the existing `ClassicPistonBlock`. The original block is not removed or renamed.
+- The new variant uses a gray, non-sticky head texture and disables the controller's automatic front-block capture and pull behavior.
+- It retains the same 1-cell stroke, activation, base/head relative movement, and existing honey-group push path.
+- Added `ClassicPistonHead_2.png` as an embedded resource.
 
-ClassicPiston coordinate/movement fix (retained):
-- Head retracted and target positions are stored relative to the current base Transform, not cached world coordinates.
-- The head target is resolved through the current base Transform every physics step, so a second piston can move the base while the head keeps extending/retracting relative to it.
-- Head Rigidbody2D is synchronized with the current child Transform before the local movement step.
-- The head pushes blocks only by its own extension delta; movement inherited from the base is not pushed a second time.
-- BaseMotion tracks actual world displacement of the head, including displacement inherited from the moving base.
-
-Honey-chain compatibility change:
-- A placed ClassicPiston base and its attached payload now continue to report a BaseMotion surface while idle (with zero velocity when stationary).
-- UCH's Placeable.IsMobileBlock uses the presence of BaseMotion, and HoneyPiece/AttachmentGroup uses this classification when deciding whether honey attachments can join a moving group.
-- This lets a block captured by the ClassicPiston be recognized as part of a mobile construction even after the head stops, so a later honey-connected block can join the same moving group.
-- The actual movement still uses the measured world velocity; reporting a stationary mobile surface does not apply movement while the piston is idle.
-
-Horizontal-gap collision change:
-- Added an invisible BoxCollider2D bridge between the base and head when a positive gap opens.
-- The bridge grows/shrinks with the head and follows the base's rotation and position.
-- The bridge ignores other Placeable colliders so it does not become an extra block in the piston/honey/pushing assembly; it remains solid against non-Placeable world/character colliders.
-- It is disabled when the piston is retracted, unplaced, or outside the play phase.
+Important testing detail:
+- The head is still a child GameObject, not a vanilla `Placeable`; honey cannot be placed directly on that head. For the diagnostic, put a vanilla 1x1 block in front of the head and attach the honey chain to that block before pushing.
+- This isolates pushing of an already-formed honey group from the built-in sticky capture/release path. It does not yet test honey placed onto the head itself.
 
 Unchanged:
-- PistonBlock and TriggerPistonBlock source behavior.
-- ClassicPiston remains one Placeable with child head and rod; no independent head block was added.
-- Sticky head and the normal 1x1 permanent pushing cap behavior.
-
-Important test cases:
-1. Extend ClassicPiston, let it stop, then place/attach another block with honey to the first block. Confirm it sticks and is pulled with the chain on retraction.
-2. Try the same with a chain of 3+ blocks.
-3. Try an existing honey chain when the head captures its first block.
-4. Extend horizontally and walk/fall across the base-head gap. The player should not enter/trap in the gap; jumping should not be required to escape.
-5. Repeat with all four piston orientations. Check that the shaft collider is not visually rendered and does not block ordinary placed blocks.
-6. Push the ClassicPiston base with another piston during extension, while extended, and during retraction.
-7. Confirm the player is carried by the moving head and does not slide when the head is stationary.
+- Original `ClassicPistonBlock` remains sticky and retains its existing behavior.
+- `PistonBlock` and `TriggerPistonBlock` remain unchanged.
+- Portable paths from the user's supplied `.csproj` are retained.
 
 Validation:
-- Static source checks and ZIP integrity are performed during packaging.
-- No C# compiler or target game/BepInEx assemblies are available in this environment; this source revision has not been compiled or run in-game. The above tests are needed to confirm the fixes.
+- Source-level checks and archive integrity only. No DLL compilation or in-game result is claimed.

@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using CustomBlocks.Core;
 using GameEvent;
@@ -18,14 +19,17 @@ namespace PistonBlockMod.Core
         public float moveSpeed = 6f;
         public float cooldown = 0.25f;
         public bool reactToProjectiles = true;
+        public bool stickyHeadEnabled = true;
 
         private sealed class MovingPieceLink
         {
             public Placeable Piece;
             public Transform OriginalParent;
+            public Placeable OriginalParentPiece;
             public Vector3 HeadLocalPosition;
             public Quaternion HeadLocalRotation;
             public bool Permanent;
+            public bool AttachmentRoot;
         }
 
         private ClassicPistonBlock customBlock;
@@ -33,8 +37,6 @@ namespace PistonBlockMod.Core
         private Transform headTransform;
         private Rigidbody2D headBody;
         private BoxCollider2D headCollider;
-        private BoxCollider2D baseCollider;
-        private BoxCollider2D shaftCollider;
         private SpriteRenderer rodRenderer;
 
         // Head positions are relative to the base. The whole assembly can be
@@ -47,7 +49,6 @@ namespace PistonBlockMod.Core
         private Vector2 lastHeadWorldPosition;
         private Vector2 headVelocity;
         private bool hasLastHeadWorldPosition;
-        private bool shaftCollisionFilterReady;
 
         private bool isExtended;
         private bool isMoving;
@@ -69,7 +70,6 @@ namespace PistonBlockMod.Core
         {
             customBlock = GetComponent<ClassicPistonBlock>();
             basePlaceable = customBlock != null ? customBlock.RealPlaceable : GetComponent<Placeable>();
-            baseCollider = GetComponent<BoxCollider2D>();
 
             headTransform = transform.Find("ClassicPistonHead");
             if (headTransform != null)
@@ -97,7 +97,6 @@ namespace PistonBlockMod.Core
             }
 
             rodRenderer = transform.Find("ClassicPistonRod")?.GetComponent<SpriteRenderer>();
-            EnsureShaftCollider();
             EnsureButtonSensors();
             UpdateRod();
         }
@@ -140,84 +139,8 @@ namespace PistonBlockMod.Core
             GetPlatformMotionModifier();
         }
 
-        private void EnsureShaftCollider()
-        {
-            if (shaftCollider != null)
-                return;
 
-            GameObject blocker = new GameObject("ClassicPistonShaftCollider");
-            blocker.hideFlags = HideFlags.HideAndDontSave;
-            blocker.layer = gameObject.layer;
-            blocker.transform.SetParent(transform, false);
-            blocker.transform.localPosition = Vector3.zero;
-            blocker.transform.localRotation = Quaternion.identity;
 
-            shaftCollider = blocker.AddComponent<BoxCollider2D>();
-            shaftCollider.isTrigger = false;
-            shaftCollider.size = new Vector2(0.9f, 0.05f);
-            shaftCollider.enabled = false;
-        }
-
-        private void UpdateShaftCollider()
-        {
-            if (shaftCollider == null || headTransform == null || headCollider == null)
-                return;
-
-            shaftCollider.gameObject.layer = gameObject.layer;
-
-            float baseFront = baseCollider != null
-                ? baseCollider.offset.y + baseCollider.size.y * 0.5f
-                : 0.5f;
-            float headBack = headTransform.localPosition.y
-                + headCollider.offset.y - headCollider.size.y * 0.5f;
-            float gapLength = headBack - baseFront;
-
-            bool placedInPlay = basePlaceable != null
-                && basePlaceable.Placed
-                && !basePlaceable.PickedUp
-                && !basePlaceable.Placing
-                && IsPlayPhase();
-
-            if (!placedInPlay || gapLength <= 0.025f)
-            {
-                shaftCollider.enabled = false;
-                shaftCollisionFilterReady = false;
-                return;
-            }
-
-            // The art rod is deliberately narrow. This invisible, broad
-            // collision bridge closes the otherwise walkable slot between the
-            // base and head when the piston is extended. Placeable collisions
-            // are ignored separately so it acts as a player/world barrier
-            // without becoming an extra block in the honey/pushing assembly.
-            float baseWidth = baseCollider != null ? baseCollider.size.x : 1f;
-            float headWidth = headCollider.size.x;
-            float bridgeWidth = Mathf.Min(baseWidth * 0.96f, Mathf.Max(headWidth, baseWidth * 0.9f));
-            shaftCollider.size = new Vector2(bridgeWidth, gapLength + 0.06f);
-            shaftCollider.offset = Vector2.zero;
-            shaftCollider.transform.localPosition = new Vector3(0f, (baseFront + headBack) * 0.5f, 0f);
-            shaftCollider.enabled = true;
-        }
-
-        private void RefreshShaftCollisionIgnores()
-        {
-            if (shaftCollider == null)
-                return;
-
-            Collider2D[] colliders = UnityEngine.Object.FindObjectsOfType<Collider2D>();
-            foreach (Collider2D other in colliders)
-            {
-                if (other == null || other == shaftCollider)
-                    continue;
-
-                Placeable owner = other.GetComponentInParent<Placeable>();
-                if (owner != null || other.transform.IsChildOf(transform))
-                    Physics2D.IgnoreCollision(shaftCollider, other, true);
-            }
-
-            if (headCollider != null)
-                Physics2D.IgnoreCollision(shaftCollider, headCollider, true);
-        }
 
         private void EnsureButtonSensors()
         {
@@ -289,7 +212,6 @@ namespace PistonBlockMod.Core
             mustReleaseButton = false;
             MoveAttachedPiecesToHead();
             DetachTemporaryPieces();
-            shaftCollisionFilterReady = false;
             ResetHeadMotionTracking();
             UpdateRod();
 
@@ -355,16 +277,18 @@ namespace PistonBlockMod.Core
 
             if (!isExtended)
             {
-                // A normal 1x1 block already touching the retracted head becomes
-                // a permanent cap. It moves with the head and pushes, but does
-                // not pull the next block when the head retracts.
-                stickyFaceCovered = TryAttachFrontBlock(permanentCover: true);
+                // The original ClassicPiston captures a 1x1 cap as a permanent
+                // non-pulling cover. ClassicPistonBlock_2 deliberately skips all
+                // automatic head capture so its push behavior can be tested with
+                // a separately honey-connected vanilla block/group.
+                stickyFaceCovered = stickyHeadEnabled
+                    && TryAttachFrontBlock(permanentCover: true);
                 isExtended = true;
                 targetHeadLocalPosition = retractedHeadLocalPosition + Vector3.up * moveDistance;
             }
             else
             {
-                if (!stickyFaceCovered)
+                if (stickyHeadEnabled && !stickyFaceCovered)
                     stickyFaceCovered = TryAttachFrontBlock(permanentCover: false);
 
                 isExtended = false;
@@ -403,9 +327,6 @@ namespace PistonBlockMod.Core
                     IgnoreInternalHeadCollisions();
             }
 
-            if (!inPlay || !blockIsPlaced)
-                shaftCollisionFilterReady = false;
-
             for (int i = 0; i < buttonColliders.Count; i++)
             {
                 if (buttonColliders[i] != null)
@@ -428,6 +349,12 @@ namespace PistonBlockMod.Core
             // the previous physics step. Re-sync the child body to that current
             // parent position before applying this head's own local movement.
             headBody.position = headTransform.position;
+
+            // UCH can add new honey links to the mobile AttachmentGroup after
+            // the head has already caught its first block. Register those new
+            // payload members too; otherwise UCH parents them to the piston
+            // base, but this controller never moves/releases them with the head.
+            SyncCapturedGroupMembers();
 
             if (isMoving)
             {
@@ -465,30 +392,24 @@ namespace PistonBlockMod.Core
                     isMoving = false;
                     nextAllowedTriggerTime = Time.time + Mathf.Max(0f, cooldown);
 
-                    if (isExtended && !stickyFaceCovered)
+                    if (isExtended && stickyHeadEnabled && !stickyFaceCovered)
                         stickyFaceCovered = TryAttachFrontBlock(permanentCover: false);
                     else if (!isExtended)
                     {
                         DetachTemporaryPieces();
-                        stickyFaceCovered = permanentCoverExists;
+                        stickyFaceCovered = stickyHeadEnabled && permanentCoverExists;
                     }
                 }
             }
 
             UpdateHeadMotionTracking();
             UpdateRod();
-            if (blockIsPlaced && inPlay && shaftCollider != null
-                && shaftCollider.enabled && !shaftCollisionFilterReady)
-            {
-                // Ignore placed-block colliders only after the bridge collider
-                // is active; Unity may clear IgnoreCollision state on disable.
-                RefreshShaftCollisionIgnores();
-                shaftCollisionFilterReady = true;
-            }
         }
 
         private bool TryAttachFrontBlock(bool permanentCover)
         {
+            if (!stickyHeadEnabled)
+                return false;
             if (headTransform == null || headCollider == null || basePlaceable == null)
                 return false;
             if (permanentCoverExists || HasTemporaryAttachment())
@@ -522,7 +443,8 @@ namespace PistonBlockMod.Core
                     continue;
                 if (!candidate.Placed || candidate.PickedUp || candidate.MarkedForDestruction || candidate.isSetPiece)
                     continue;
-                if (candidate.ParentPiece != null && candidate.ParentPiece != basePlaceable)
+                if (candidate.ParentPiece != null && candidate.ParentPiece != basePlaceable
+                    && (candidate.Group == null || candidate.ParentPiece.Group != candidate.Group))
                     continue;
                 if (IsAlreadyAttached(candidate))
                     continue;
@@ -547,23 +469,260 @@ namespace PistonBlockMod.Core
             if (piece == null || basePlaceable == null || IsAlreadyAttached(piece))
                 return piece != null && IsAlreadyAttached(piece);
 
-            Transform originalParent = piece.transform.parent;
-            Vector3 headLocalPosition = headTransform.InverseTransformPoint(piece.transform.position);
-            Quaternion headLocalRotation = Quaternion.Inverse(headTransform.rotation) * piece.transform.rotation;
+            AttachmentGroup payloadGroup = piece.Group;
+            AttachmentGroup pistonGroup = basePlaceable.Group;
+            if (payloadGroup != null && payloadGroup != pistonGroup
+                && payloadGroup.TopParent != null && payloadGroup.TopParent != basePlaceable)
+                return false;
 
-            // Keep the real Placeable child relationship on the single base
-            // Placeable so QuickSaver/networking continue to see a valid block.
-            // The controller then keeps this child at a stable offset from head.
-            basePlaceable.AttachPiece(piece);
-            movingPieces.Add(new MovingPieceLink
+            List<Placeable> groupPieces = CollectAttachmentGroupPieces(piece, payloadGroup);
+            List<MovingPieceLink> snapshots = new List<MovingPieceLink>();
+            foreach (Placeable member in groupPieces)
             {
-                Piece = piece,
-                OriginalParent = originalParent,
-                HeadLocalPosition = headLocalPosition,
-                HeadLocalRotation = headLocalRotation,
-                Permanent = permanent
-            });
+                if (member == null || member == basePlaceable || member.MarkedForDestruction)
+                    continue;
+
+                snapshots.Add(new MovingPieceLink
+                {
+                    Piece = member,
+                    OriginalParent = member.transform.parent,
+                    OriginalParentPiece = member.ParentPiece,
+                    HeadLocalPosition = headTransform.InverseTransformPoint(member.transform.position),
+                    HeadLocalRotation = Quaternion.Inverse(headTransform.rotation) * member.transform.rotation,
+                    Permanent = permanent,
+                    AttachmentRoot = member == piece
+                });
+            }
+            if (snapshots.Count == 0)
+                return false;
+
+            // Preserve the honey graph while detaching normal members from their
+            // old transform parents. Otherwise AttachPiece may remove the node
+            // from its old group before MergeGroups has copied that group.
+            foreach (MovingPieceLink snapshot in snapshots)
+            {
+                Placeable member = snapshot.Piece;
+                if (member != null && !member.AttachesToParent
+                    && member.ParentPiece != null && member.ParentPiece != basePlaceable)
+                {
+                    member.ParentPiece.DetachPiece(member, removeFromGroup: false);
+                }
+            }
+
+            // Join the payload's existing honey group to the piston group. The
+            // piston is mobile even while idle, so it becomes the group's root.
+            if (pistonGroup == null)
+            {
+                new AttachmentGroup(basePlaceable, piece);
+                pistonGroup = basePlaceable.Group;
+            }
+            else if (payloadGroup != pistonGroup || !HasDirectAttachmentLink(pistonGroup, basePlaceable, piece))
+            {
+                pistonGroup.AddLink(basePlaceable, piece);
+            }
+
+            if (payloadGroup != null && payloadGroup != pistonGroup)
+            {
+                AttachmentGroup merged = AttachmentGroup.MergeGroups(pistonGroup, payloadGroup);
+                if (merged == null)
+                {
+                    foreach (MovingPieceLink snapshot in snapshots)
+                    {
+                        Placeable member = snapshot.Piece;
+                        if (member != null && member.ParentPiece == basePlaceable)
+                            basePlaceable.DetachPiece(member, removeFromGroup: false);
+                        RestoreOriginalParent(snapshot);
+                    }
+                    return false;
+                }
+                pistonGroup = merged;
+            }
+
+            // A new AttachmentGroup constructor creates the graph but does not
+            // parent its first pair. MergeGroups parents existing group nodes.
+            if (!piece.AttachesToParent && piece.ParentPiece != basePlaceable)
+                basePlaceable.AttachPiece(piece);
+
+            foreach (MovingPieceLink snapshot in snapshots)
+            {
+                Placeable member = snapshot.Piece;
+                if (member == null)
+                    continue;
+                if (!member.AttachesToParent && member.ParentPiece != basePlaceable)
+                    basePlaceable.AttachPiece(member);
+
+                if (member.ParentPiece == basePlaceable)
+                {
+                    member.relativeAttachPosition = member.transform.localPosition;
+                    movingPieces.Add(snapshot);
+                }
+            }
             return true;
+        }
+
+        private static bool HasDirectAttachmentLink(AttachmentGroup group, Placeable a, Placeable b)
+        {
+            if (group == null || a == null || b == null)
+                return false;
+            foreach (AttachmentLink link in group.links)
+            {
+                if (link.Top == null || link.Bottom == null)
+                    continue;
+                if ((link.Top.Piece == a && link.Bottom.Piece == b)
+                    || (link.Top.Piece == b && link.Bottom.Piece == a))
+                    return true;
+            }
+            return false;
+        }
+
+        private static List<Placeable> CollectAttachmentGroupPieces(Placeable root, AttachmentGroup group)
+        {
+            HashSet<Placeable> unique = new HashSet<Placeable>();
+            List<Placeable> result = new List<Placeable>();
+            Action<Placeable> add = candidate =>
+            {
+                if (candidate != null && unique.Add(candidate))
+                    result.Add(candidate);
+            };
+
+            add(root);
+            if (group != null && group.links != null)
+            {
+                foreach (AttachmentLink link in group.links)
+                {
+                    if (link.Top != null)
+                        add(link.Top.Piece);
+                    if (link.Bottom != null)
+                        add(link.Bottom.Piece);
+                }
+            }
+            return result;
+        }
+
+        private void SyncCapturedGroupMembers()
+        {
+            if (basePlaceable == null || basePlaceable.Group == null || headTransform == null || movingPieces.Count == 0)
+                return;
+
+            List<MovingPieceLink> roots = new List<MovingPieceLink>();
+            foreach (MovingPieceLink link in movingPieces)
+            {
+                if (link != null && link.AttachmentRoot && link.Piece != null)
+                    roots.Add(link);
+            }
+
+            foreach (MovingPieceLink rootLink in roots)
+            {
+                List<Placeable> connectedPieces = CollectConnectedPayloadPieces(
+                    rootLink.Piece,
+                    basePlaceable.Group,
+                    basePlaceable
+                );
+
+                foreach (Placeable member in connectedPieces)
+                {
+                    if (member == null || member == basePlaceable || member.ParentPiece != basePlaceable)
+                        continue;
+                    if (IsTrackedMovingPiece(member))
+                        continue;
+
+                    // A newly added member is attached to the mobile group by
+                    // UCH's AttachmentGroup.AddLink, which parents it directly
+                    // to the group's TopParent (the piston base). Its pre-link
+                    // parent was therefore not the piston; on release it should
+                    // remain at the position where the head leaves it.
+                    movingPieces.Add(new MovingPieceLink
+                    {
+                        Piece = member,
+                        OriginalParent = null,
+                        OriginalParentPiece = null,
+                        HeadLocalPosition = headTransform.InverseTransformPoint(member.transform.position),
+                        HeadLocalRotation = Quaternion.Inverse(headTransform.rotation) * member.transform.rotation,
+                        Permanent = rootLink.Permanent,
+                        AttachmentRoot = false
+                    });
+                }
+            }
+        }
+
+        private bool IsTrackedMovingPiece(Placeable piece)
+        {
+            for (int i = 0; i < movingPieces.Count; i++)
+            {
+                if (movingPieces[i].Piece == piece)
+                    return true;
+            }
+            return false;
+        }
+
+        private static List<Placeable> CollectConnectedPayloadPieces(
+            Placeable root,
+            AttachmentGroup group,
+            Placeable stopAt)
+        {
+            List<Placeable> result = new List<Placeable>();
+            if (root == null || group == null)
+                return result;
+
+            HashSet<Placeable> visited = new HashSet<Placeable>();
+            Queue<Placeable> queue = new Queue<Placeable>();
+            queue.Enqueue(root);
+            visited.Add(root);
+
+            while (queue.Count > 0)
+            {
+                Placeable current = queue.Dequeue();
+                if (current == null || current == stopAt)
+                    continue;
+
+                result.Add(current);
+                foreach (AttachmentNode node in group.FindNodesForPlaceable(current))
+                {
+                    if (node == null || node.Links == null)
+                        continue;
+
+                    foreach (AttachmentLink link in node.Links)
+                    {
+                        if (link.Top == null || link.Bottom == null)
+                            continue;
+
+                        Placeable neighbour = link.Top.Piece == current
+                            ? link.Bottom.Piece
+                            : link.Top.Piece;
+                        if (neighbour == null || neighbour == stopAt || !visited.Add(neighbour))
+                            continue;
+
+                        queue.Enqueue(neighbour);
+                    }
+                }
+            }
+
+            return result;
+        }
+
+        private static void RestoreOriginalParent(MovingPieceLink link)
+        {
+            Placeable piece = link != null ? link.Piece : null;
+            if (piece == null)
+                return;
+
+            if (link.OriginalParentPiece != null && link.OriginalParentPiece != piece)
+            {
+                if (piece.ParentPiece != link.OriginalParentPiece)
+                    link.OriginalParentPiece.AttachPiece(piece);
+            }
+            else
+            {
+                piece.transform.SetParent(link.OriginalParent, true);
+                piece.relativeAttachPosition = piece.transform.localPosition;
+            }
+
+            Rigidbody2D[] bodies = piece.GetComponentsInChildren<Rigidbody2D>(true);
+            foreach (Rigidbody2D body in bodies)
+            {
+                if (body != null)
+                    body.position = body.transform.position;
+            }
         }
 
         private bool permanentCoverExists
@@ -643,7 +802,11 @@ namespace PistonBlockMod.Core
             float angle = Mathf.Atan2(direction.y, direction.x) * Mathf.Rad2Deg - 90f;
             Vector2 scanSize = new Vector2(Mathf.Max(0.8f, laneHalfWidth * 2f + 0.12f), 0.14f);
 
-            HashSet<Placeable> pushed = new HashSet<Placeable>();
+            // Track every Placeable in a honey group, but move only the group's
+            // top-level Transform(s). This prevents a child from being moved once
+            // through its parent and a second time as an independent hit.
+            HashSet<Placeable> pushedPieces = new HashSet<Placeable>();
+            HashSet<Transform> scheduledRoots = new HashSet<Transform>();
             List<Transform> toMove = new List<Transform>();
 
             for (int iteration = 0; iteration < 32; iteration++)
@@ -669,27 +832,65 @@ namespace PistonBlockMod.Core
 
                     if (candidate == null || candidate == basePlaceable || IsAlreadyAttached(candidate))
                         continue;
-                    if (candidate.isSetPiece)
-                    {
-                        blockedBySetPiece = true;
-                        break;
-                    }
+                    // Anything already connected to the piston's own attachment
+                    // group belongs to the base/its current head payload; it must
+                    // not be mistaken for a new obstacle to push.
+                    if (basePlaceable.Group != null && candidate.Group == basePlaceable.Group)
+                        continue;
                     if (candidate.transform == transform || candidate.transform.IsChildOf(transform))
                         continue;
                     if (!candidate.Placed || candidate.PickedUp || candidate.MarkedForDestruction || candidate.Placing)
                         continue;
-                    if (candidate.ParentPiece != null && candidate.ParentPiece != basePlaceable)
+                    if (candidate.ParentPiece != null && candidate.ParentPiece != basePlaceable
+                        && (candidate.Group == null || candidate.ParentPiece.Group != candidate.Group))
                         continue;
 
-                    found = true;
-                    if (pushed.Add(candidate))
-                        toMove.Add(candidate.transform);
+                    List<Placeable> groupPieces = CollectAttachmentGroupPieces(candidate, candidate.Group);
+                    if (groupPieces.Count == 0)
+                        groupPieces.Add(candidate);
 
-                    Bounds candidateBounds = GetColliderBounds(candidate.transform);
-                    float candidateFront = Vector2.Dot(candidateBounds.center, direction)
-                        + ProjectedExtent(candidateBounds.extents, direction);
-                    if (candidateFront > nextFront)
-                        nextFront = candidateFront;
+                    bool alreadyScheduled = false;
+                    foreach (Placeable member in groupPieces)
+                    {
+                        if (member == null)
+                            continue;
+                        if (member.isSetPiece)
+                        {
+                            blockedBySetPiece = true;
+                            break;
+                        }
+                        if (pushedPieces.Contains(member))
+                            alreadyScheduled = true;
+                    }
+                    if (blockedBySetPiece)
+                        break;
+                    if (alreadyScheduled)
+                        continue;
+
+                    HashSet<Placeable> groupSet = new HashSet<Placeable>();
+                    foreach (Placeable member in groupPieces)
+                    {
+                        if (member != null)
+                            groupSet.Add(member);
+                    }
+                    if (groupSet.Count == 0)
+                        continue;
+
+                    Bounds groupBounds = GetPiecesBounds(groupPieces);
+                    float groupFront = Vector2.Dot(groupBounds.center, direction)
+                        + ProjectedExtent(groupBounds.extents, direction);
+                    if (groupFront > nextFront)
+                        nextFront = groupFront;
+
+                    foreach (Placeable member in groupSet)
+                    {
+                        pushedPieces.Add(member);
+                        if (HasAncestorInSet(member.transform, groupSet))
+                            continue;
+                        if (scheduledRoots.Add(member.transform))
+                            toMove.Add(member.transform);
+                    }
+                    found = true;
                 }
 
                 if (blockedBySetPiece)
@@ -715,6 +916,45 @@ namespace PistonBlockMod.Core
 
             if (toMove.Count > 0)
                 Physics2D.SyncTransforms();
+        }
+
+        private static bool HasAncestorInSet(Transform child, HashSet<Placeable> groupPieces)
+        {
+            if (child == null || groupPieces == null || groupPieces.Count == 0)
+                return false;
+
+            Transform parent = child.parent;
+            while (parent != null)
+            {
+                Placeable parentPlaceable = parent.GetComponent<Placeable>();
+                if (parentPlaceable != null && groupPieces.Contains(parentPlaceable))
+                    return true;
+                parent = parent.parent;
+            }
+            return false;
+        }
+
+        private static Bounds GetPiecesBounds(List<Placeable> pieces)
+        {
+            Bounds bounds = new Bounds();
+            bool hasBounds = false;
+            foreach (Placeable piece in pieces)
+            {
+                if (piece == null)
+                    continue;
+
+                Bounds pieceBounds = GetColliderBounds(piece.transform);
+                if (!hasBounds)
+                {
+                    bounds = pieceBounds;
+                    hasBounds = true;
+                }
+                else
+                {
+                    bounds.Encapsulate(pieceBounds);
+                }
+            }
+            return hasBounds ? bounds : new Bounds(Vector3.zero, Vector3.one);
         }
 
         private Bounds GetMovingAssemblyBounds()
@@ -771,26 +1011,235 @@ namespace PistonBlockMod.Core
 
         private void DetachPieces(bool? permanent)
         {
+            List<MovingPieceLink> selected = new List<MovingPieceLink>();
             for (int i = movingPieces.Count - 1; i >= 0; i--)
             {
                 MovingPieceLink link = movingPieces[i];
-                if (permanent.HasValue && link.Permanent != permanent.Value)
-                    continue;
+                if (!permanent.HasValue || link.Permanent == permanent.Value)
+                    selected.Add(link);
+            }
+            if (selected.Count == 0)
+                return;
 
+            MovingPieceLink rootLink = null;
+            foreach (MovingPieceLink link in selected)
+            {
+                if (link.AttachmentRoot)
+                {
+                    rootLink = link;
+                    break;
+                }
+            }
+            if (rootLink == null)
+                rootLink = selected[0];
+
+            // Detach the captured payload from the piston BEFORE rebuilding any
+            // AttachmentGroup. While these Placeables are children of the piston,
+            // the Harmony physics patch reports them as mobile. If UCH sees that
+            // temporary state while constructing the released payload group, it
+            // can incorrectly choose one of the payload blocks as TopParent.
+            // Once the payload roots are detached, they are static again and the
+            // rebuilt honey group has no stale moving root.
+            foreach (MovingPieceLink link in selected)
+            {
                 Placeable piece = link.Piece;
                 if (piece != null && basePlaceable != null && piece.ParentPiece == basePlaceable)
-                {
                     basePlaceable.DetachPiece(piece, removeFromGroup: false);
-                    piece.transform.SetParent(link.OriginalParent, true);
-                    Rigidbody2D[] bodies = piece.GetComponentsInChildren<Rigidbody2D>(true);
-                    foreach (Rigidbody2D body in bodies)
+            }
+
+            Placeable rootPiece = rootLink.Piece;
+            if (rootPiece != null && basePlaceable != null)
+                SplitAttachmentGroupAtLink(basePlaceable, rootPiece);
+
+            // The split removes only the piston-to-payload bridge. The honey
+            // links between payload blocks remain as a separate attachment group.
+            foreach (MovingPieceLink link in selected)
+            {
+                RestoreOriginalParent(link);
+                movingPieces.Remove(link);
+            }
+            Physics2D.SyncTransforms();
+        }
+
+        private static void SplitAttachmentGroupAtLink(Placeable basePiece, Placeable payloadRoot)
+        {
+            if (basePiece == null || payloadRoot == null || basePiece.Group == null
+                || basePiece.Group != payloadRoot.Group)
+                return;
+
+            AttachmentGroup oldGroup = basePiece.Group;
+            List<AttachmentLink> remainingLinks = new List<AttachmentLink>();
+            HashSet<Placeable> nodes = new HashSet<Placeable>();
+            bool removedBridge = false;
+
+            foreach (AttachmentLink link in oldGroup.links)
+            {
+                Placeable a = link.Top != null ? link.Top.Piece : null;
+                Placeable b = link.Bottom != null ? link.Bottom.Piece : null;
+                if (a == null || b == null)
+                    continue;
+
+                nodes.Add(a);
+                nodes.Add(b);
+                bool bridge = (a == basePiece && b == payloadRoot) || (a == payloadRoot && b == basePiece);
+                if (bridge && !removedBridge)
+                {
+                    removedBridge = true;
+                    continue;
+                }
+                remainingLinks.Add(link);
+            }
+            if (!removedBridge)
+                return;
+
+            // Detach all graph nodes from their old UCH node lists before
+            // creating the two independent groups. Placeable/Transform parents
+            // have already been detached for the moving payload in DetachPieces.
+            foreach (AttachmentLink link in oldGroup.links)
+            {
+                if (link.Top != null)
+                    link.Top.Links.Clear();
+                if (link.Bottom != null)
+                    link.Bottom.Links.Clear();
+            }
+            oldGroup.links.Clear();
+            foreach (Placeable node in nodes)
+                node.Group = null;
+
+            Dictionary<Placeable, List<Placeable>> adjacency = new Dictionary<Placeable, List<Placeable>>();
+            foreach (Placeable node in nodes)
+                adjacency[node] = new List<Placeable>();
+            foreach (AttachmentLink link in remainingLinks)
+            {
+                Placeable a = link.Top.Piece;
+                Placeable b = link.Bottom.Piece;
+                adjacency[a].Add(b);
+                adjacency[b].Add(a);
+            }
+
+            HashSet<Placeable> visited = new HashSet<Placeable>();
+            foreach (Placeable startNode in nodes)
+            {
+                if (!visited.Add(startNode))
+                    continue;
+
+                List<Placeable> component = new List<Placeable>();
+                Queue<Placeable> queue = new Queue<Placeable>();
+                queue.Enqueue(startNode);
+                while (queue.Count > 0)
+                {
+                    Placeable current = queue.Dequeue();
+                    component.Add(current);
+                    foreach (Placeable neighbour in adjacency[current])
                     {
-                        if (body != null)
-                            body.position = body.transform.position;
+                        if (visited.Add(neighbour))
+                            queue.Enqueue(neighbour);
                     }
                 }
-                movingPieces.RemoveAt(i);
+
+                HashSet<Placeable> componentSet = new HashSet<Placeable>(component);
+                List<AttachmentLink> componentLinks = new List<AttachmentLink>();
+                foreach (AttachmentLink link in remainingLinks)
+                {
+                    if (componentSet.Contains(link.Top.Piece) && componentSet.Contains(link.Bottom.Piece))
+                        componentLinks.Add(link);
+                }
+                if (componentLinks.Count == 0)
+                    continue;
+
+                // The piston-side component must keep the piston as its root.
+                // All captured payload roots were detached before reaching this
+                // method, so they no longer report IsMobileBlock and the payload
+                // component is rebuilt as an ordinary stationary honey group.
+                AttachmentLink seed = componentLinks[0];
+                if (componentSet.Contains(basePiece))
+                {
+                    foreach (AttachmentLink link in componentLinks)
+                    {
+                        if (link.Top.Piece == basePiece || link.Bottom.Piece == basePiece)
+                        {
+                            seed = link;
+                            break;
+                        }
+                    }
+                }
+
+                Placeable seedTop = seed.Top.Piece;
+                Placeable seedBottom = seed.Bottom.Piece;
+                if (componentSet.Contains(basePiece))
+                {
+                    Placeable neighbour = seedTop == basePiece ? seedBottom : seedTop;
+                    AttachmentGroup pistonGroup = new AttachmentGroup(basePiece, neighbour);
+                    RebuildRemainingLinks(pistonGroup, componentLinks, basePiece, neighbour);
+                }
+                else
+                {
+                    AttachmentGroup payloadGroup = new AttachmentGroup(seedTop, seedBottom);
+                    RebuildRemainingLinks(payloadGroup, componentLinks, seedTop, seedBottom);
+                }
             }
+        }
+
+        private static void RebuildRemainingLinks(
+            AttachmentGroup rebuilt,
+            List<AttachmentLink> componentLinks,
+            Placeable seedA,
+            Placeable seedB)
+        {
+            HashSet<Placeable> connected = new HashSet<Placeable>
+            {
+                seedA,
+                seedB
+            };
+            List<AttachmentLink> pending = new List<AttachmentLink>(componentLinks);
+
+            // Remove the seed edge, independent of its original Top/Bottom order.
+            for (int i = 0; i < pending.Count; i++)
+            {
+                AttachmentLink link = pending[i];
+                if ((link.Top.Piece == seedA && link.Bottom.Piece == seedB)
+                    || (link.Top.Piece == seedB && link.Bottom.Piece == seedA))
+                {
+                    pending.RemoveAt(i);
+                    break;
+                }
+            }
+
+            bool progress = true;
+            while (pending.Count > 0 && progress)
+            {
+                progress = false;
+                for (int i = pending.Count - 1; i >= 0; i--)
+                {
+                    AttachmentLink link = pending[i];
+                    Placeable a = link.Top.Piece;
+                    Placeable b = link.Bottom.Piece;
+                    if (connected.Contains(a) && !connected.Contains(b))
+                    {
+                        rebuilt.AddLinkNoAttach(a, b);
+                        connected.Add(b);
+                        pending.RemoveAt(i);
+                        progress = true;
+                    }
+                    else if (connected.Contains(b) && !connected.Contains(a))
+                    {
+                        rebuilt.AddLinkNoAttach(b, a);
+                        connected.Add(a);
+                        pending.RemoveAt(i);
+                        progress = true;
+                    }
+                    else if (connected.Contains(a) && connected.Contains(b))
+                    {
+                        // Preserve additional honey links/cycles as well.
+                        rebuilt.AddLinkNoAttach(a, b);
+                        pending.RemoveAt(i);
+                        progress = true;
+                    }
+                }
+            }
+
+            if (pending.Count > 0)
+                Debug.LogWarning("ClassicPiston: some honey links could not be restored after releasing the payload.");
         }
 
         private void ResetHeadToRetracted()
@@ -802,7 +1251,7 @@ namespace PistonBlockMod.Core
             DetachTemporaryPieces();
             isExtended = false;
             isMoving = false;
-            stickyFaceCovered = permanentCoverExists;
+            stickyFaceCovered = stickyHeadEnabled && permanentCoverExists;
             nextAllowedTriggerTime = Time.time;
             ResetHeadMotionTracking();
             UpdateRod();
@@ -820,7 +1269,6 @@ namespace PistonBlockMod.Core
             rodRenderer.sortingOrder = 0;
             rodRenderer.transform.localPosition = new Vector3(0f, 0.5f + extension * 0.5f, 0f);
             rodRenderer.transform.localScale = new Vector3(0.22f, Mathf.Max(extension, 0.01f), 1f);
-            UpdateShaftCollider();
         }
 
         public bool IsMovingSurface(Placeable placeable)
@@ -829,25 +1277,15 @@ namespace PistonBlockMod.Core
                 || !basePlaceable.Placed || basePlaceable.PickedUp || basePlaceable.Placing)
                 return false;
 
-            // UCH's HoneyPiece checks IsMobileBlock while deciding whether a
-            // second honey connection may join an existing moving group. The
-            // payload remains a moving mechanism even while its piston is idle.
+            // HoneyPiece checks IsMobileBlock during placement. Keep this piston
+            // classified as mobile while idle as well; its BaseMotion magnitude
+            // remains zero unless the head/base actually moves.
             if (placeable == basePlaceable || placeable.transform.IsChildOf(basePlaceable.transform))
                 return true;
 
-            for (int i = 0; i < movingPieces.Count; i++)
-            {
-                Placeable root = movingPieces[i].Piece;
-                if (root == null || root.ParentPiece != basePlaceable)
-                    continue;
-                if (placeable == root || placeable.transform.IsChildOf(root.transform))
-                    return true;
-
-                if (root.Group != null && placeable.Group == root.Group
-                    && root.Group.IsConnected(placeable) != null)
-                    return true;
-            }
-            return false;
+            return basePlaceable.Group != null
+                && placeable.Group == basePlaceable.Group
+                && basePlaceable.Group.IsConnected(placeable) != null;
         }
 
         public PhysicsModifier GetPlatformMotionModifier()
