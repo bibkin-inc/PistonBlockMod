@@ -14,7 +14,12 @@ namespace PistonBlockMod.Core
                 return;
 
             PhysicsModifier motion = null;
-            ClassicPistonController classic = placeable.GetComponentInParent<ClassicPistonController>();
+            // Follow UCH's actual ParentPiece hierarchy instead of Unity Transform
+            // ancestry. A five-cell piston may temporarily parent another mobile
+            // group's root Transform under its base without changing ParentPiece;
+            // GetComponentInParent would then incorrectly borrow the host piston
+            // controller and hide the carried piston's own mobile classification.
+            ClassicPistonController classic = FindClassicController(placeable);
             PistonController platform = null;
 
             if (classic != null)
@@ -34,7 +39,7 @@ namespace PistonBlockMod.Core
             }
             else
             {
-                platform = placeable.GetComponentInParent<PistonController>();
+                platform = FindPlatformController(placeable);
                 if (platform != null)
                     motion = platform.GetPlatformMotionModifier();
             }
@@ -63,6 +68,34 @@ namespace PistonBlockMod.Core
             int oldLength = result.Length;
             Array.Resize(ref result, oldLength + 1);
             result[oldLength] = motion;
+        }
+
+        private static ClassicPistonController FindClassicController(Placeable placeable)
+        {
+            Placeable current = placeable;
+            int safety = 0;
+            while (current != null && safety++ < 256)
+            {
+                ClassicPistonController controller = current.GetComponent<ClassicPistonController>();
+                if (controller != null)
+                    return controller;
+                current = current.ParentPiece;
+            }
+            return null;
+        }
+
+        private static PistonController FindPlatformController(Placeable placeable)
+        {
+            Placeable current = placeable;
+            int safety = 0;
+            while (current != null && safety++ < 256)
+            {
+                PistonController controller = current.GetComponent<PistonController>();
+                if (controller != null)
+                    return controller;
+                current = current.ParentPiece;
+            }
+            return null;
         }
     }
 

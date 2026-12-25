@@ -21,6 +21,9 @@ namespace PistonBlockMod.Blocks
         protected virtual string HeadSpriteAssetName => "ClassicPistonHead.png";
         protected virtual float StrokeDistance => 1f;
         protected virtual bool UseEaseInOut => false;
+        // Only the five-cell variant is allowed to temporarily carry a separate
+        // mobile AttachmentGroup without merging it into this piston's group.
+        protected virtual bool CanCarryIndependentMobileGroups => false;
 
         public override int BasedId => 0;
         public override string BasePlaceableName => "01_1x1 Box";
@@ -108,6 +111,7 @@ namespace PistonBlockMod.Blocks
             controller.cooldown = 0.25f;
             controller.reactToProjectiles = true;
             controller.stickyHeadEnabled = HasStickyHead;
+            controller.allowIndependentMobileGroupCapture = CanCarryIndependentMobileGroups;
 
             block.attachableWithGlue = false;
             return basePlaceable;

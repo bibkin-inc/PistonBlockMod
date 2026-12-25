@@ -5,7 +5,7 @@ using PistonBlockMod.Blocks;
 
 namespace PistonBlockMod
 {
-    [BepInPlugin("com.biba.pistonblock", "Piston Block Mod", "1.3.2")]
+    [BepInPlugin("com.biba.pistonblock", "Piston Block Mod", "1.3.4")]
     [BepInDependency("CustomBlocks", BepInDependency.DependencyFlags.HardDependency)]
     public class Plugin : BaseUnityPlugin
     {
@@ -18,7 +18,7 @@ namespace PistonBlockMod
             CustomBlockRegistry.Register<ClassicPistonBlock>();
             CustomBlockRegistry.Register<ClassicPistonBlock_2>();
             CustomBlockRegistry.Register<ClassicPistonBlock_5>();
-            Logger.LogInfo("Piston Block Mod (Piston, TriggerPiston, ClassicPiston, ClassicPistonBlock_2, ClassicPistonBlock_5) loaded.");
+            Logger.LogInfo("Piston Block Mod 1.3.4 (Piston, TriggerPiston, ClassicPiston, ClassicPistonBlock_2, ClassicPistonBlock_5) loaded.");
         }
     }
 }

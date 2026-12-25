@@ -11,5 +11,6 @@ namespace PistonBlockMod.Blocks
     {
         protected override float StrokeDistance => 5f;
         protected override bool UseEaseInOut => true;
+        protected override bool CanCarryIndependentMobileGroups => true;
     }
 }

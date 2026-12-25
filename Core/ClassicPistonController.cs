@@ -21,6 +21,14 @@ namespace PistonBlockMod.Core
         public bool reactToProjectiles = true;
         public bool stickyHeadEnabled = true;
         public bool useEaseInOut;
+        public bool allowIndependentMobileGroupCapture;
+
+        private sealed class ColliderIgnoreState
+        {
+            public Collider2D HostCollider;
+            public Collider2D PayloadCollider;
+            public bool WasIgnored;
+        }
 
         private sealed class MovingPieceLink
         {
@@ -31,6 +39,10 @@ namespace PistonBlockMod.Core
             public Quaternion HeadLocalRotation;
             public bool Permanent;
             public bool AttachmentRoot;
+            public bool IndependentMobileGroup;
+            public AttachmentGroup OriginalGroup;
+            public Vector3 OriginalRelativeAttachPosition;
+            public List<ColliderIgnoreState> HeadCollisionStates;
         }
 
         private ClassicPistonBlock customBlock;
@@ -384,6 +396,7 @@ namespace PistonBlockMod.Core
             // the previous physics step. Re-sync the child body to that current
             // parent position before applying this head's own local movement.
             headBody.position = headTransform.position;
+            SyncIndependentMobileGroupsToHead();
 
             // UCH can add new honey links to the mobile AttachmentGroup after
             // the head has already caught its first block. Register those new
@@ -429,6 +442,20 @@ namespace PistonBlockMod.Core
                     headTransform.localPosition = nextLocalPosition;
                     MoveAttachedPiecesToHead();
                     Physics2D.SyncTransforms();
+
+                    // The five-cell piston checks only for an independent mobile
+                    // group on every fixed step. This captures a second piston at
+                    // the point where it is first contacted, even if that happens
+                    // several cells before the final endpoint. Ordinary/static
+                    // blocks keep the existing endpoint capture behavior.
+                    if (isExtended && allowIndependentMobileGroupCapture
+                        && stickyHeadEnabled && !stickyFaceCovered)
+                    {
+                        stickyFaceCovered = TryAttachFrontBlock(
+                            permanentCover: false,
+                            independentMobileGroupsOnly: true
+                        );
+                    }
                 }
 
                 if (Vector3.Distance(nextLocalPosition, targetHeadLocalPosition) <= 0.005f)
@@ -457,7 +484,7 @@ namespace PistonBlockMod.Core
             UpdateRod();
         }
 
-        private bool TryAttachFrontBlock(bool permanentCover)
+        private bool TryAttachFrontBlock(bool permanentCover, bool independentMobileGroupsOnly = false)
         {
             if (!stickyHeadEnabled)
                 return false;
@@ -499,6 +526,11 @@ namespace PistonBlockMod.Core
                     continue;
                 if (IsAlreadyAttached(candidate))
                     continue;
+                if (allowIndependentMobileGroupCapture && basePlaceable.Group != null
+                    && candidate.Group == basePlaceable.Group)
+                    continue;
+                if (independentMobileGroupsOnly && !IsIndependentMobileGroupCandidate(candidate))
+                    continue;
 
                 Vector2 delta = (Vector2)candidate.transform.position - (Vector2)headTransform.position;
                 float distance = Vector2.Dot(delta, direction);
@@ -515,6 +547,21 @@ namespace PistonBlockMod.Core
             return AttachPieceToHead(best, permanentCover);
         }
 
+        private bool IsIndependentMobileGroupCandidate(Placeable candidate)
+        {
+            if (candidate == null || basePlaceable == null || candidate == basePlaceable)
+                return false;
+            if (candidate.Group == basePlaceable.Group)
+                return false;
+
+            // A group with a TopParent has already been classified by UCH as
+            // mobile. If there is no AttachmentGroup, use the Placeable's own
+            // IsMobileBlock result (for an unglued piston).
+            if (candidate.Group != null)
+                return candidate.Group.TopParent != null;
+            return candidate.IsMobileBlock;
+        }
+
         private bool AttachPieceToHead(Placeable piece, bool permanent)
         {
             if (piece == null || basePlaceable == null || IsAlreadyAttached(piece))
@@ -522,6 +569,25 @@ namespace PistonBlockMod.Core
 
             AttachmentGroup payloadGroup = piece.Group;
             AttachmentGroup pistonGroup = basePlaceable.Group;
+
+            // UCH does not merge two independent mobile AttachmentGroups: their
+            // TopParent roots conflict. The one-cell piston keeps the original
+            // behavior. The five-cell piston can instead carry the OTHER group's
+            // root as a temporary transform child while leaving its AttachmentGroup,
+            // ParentPiece graph and own piston controller untouched.
+            if (allowIndependentMobileGroupCapture && payloadGroup != pistonGroup)
+            {
+                Placeable independentRoot = payloadGroup != null
+                    ? payloadGroup.TopParent
+                    : (piece.IsMobileBlock ? piece : null);
+
+                if (independentRoot != null && independentRoot != basePlaceable
+                    && (payloadGroup == null || independentRoot.Group == payloadGroup))
+                {
+                    return AttachIndependentMobileGroupToHead(independentRoot, payloadGroup);
+                }
+            }
+
             if (payloadGroup != null && payloadGroup != pistonGroup
                 && payloadGroup.TopParent != null && payloadGroup.TopParent != basePlaceable)
                 return false;
@@ -611,6 +677,125 @@ namespace PistonBlockMod.Core
             return true;
         }
 
+        private bool AttachIndependentMobileGroupToHead(Placeable mobileRoot, AttachmentGroup originalGroup)
+        {
+            if (mobileRoot == null || basePlaceable == null || headTransform == null || headCollider == null)
+                return false;
+            if (!mobileRoot.Placed || mobileRoot.PickedUp || mobileRoot.Placing || mobileRoot.MarkedForDestruction)
+                return false;
+
+            // A group's TopParent must be a root Placeable. Do not reparent a
+            // child that still belongs to some unrelated ParentPiece hierarchy.
+            if (mobileRoot.ParentPiece != null)
+                return false;
+            if (mobileRoot == basePlaceable || mobileRoot.transform == transform
+                || mobileRoot.transform.IsChildOf(basePlaceable.transform))
+                return false;
+            if (originalGroup != null && (mobileRoot.Group != originalGroup || originalGroup.TopParent != mobileRoot))
+                return false;
+
+            MovingPieceLink link = new MovingPieceLink
+            {
+                Piece = mobileRoot,
+                OriginalParent = mobileRoot.transform.parent,
+                OriginalParentPiece = mobileRoot.ParentPiece,
+                OriginalGroup = originalGroup,
+                OriginalRelativeAttachPosition = mobileRoot.relativeAttachPosition,
+                HeadLocalPosition = headTransform.InverseTransformPoint(mobileRoot.transform.position),
+                HeadLocalRotation = Quaternion.Inverse(headTransform.rotation) * mobileRoot.transform.rotation,
+                // A separate mobile piston/group is always temporary cargo, not
+                // a permanent 1x1 head cover. It must be released after retraction.
+                Permanent = false,
+                AttachmentRoot = true,
+                IndependentMobileGroup = true,
+                HeadCollisionStates = new List<ColliderIgnoreState>()
+            };
+
+            // Avoid the head collider fighting the carried piston/group while it
+            // is physically nested under this base. Preserve each prior ignore
+            // state so release does not undo a collision rule owned by UCH.
+            Collider2D[] payloadColliders = mobileRoot.GetComponentsInChildren<Collider2D>(true);
+            List<Collider2D> hostColliders = new List<Collider2D> { headCollider };
+            foreach (Collider2D baseCollider in basePlaceable.GetComponents<Collider2D>())
+            {
+                if (baseCollider != null && !hostColliders.Contains(baseCollider))
+                    hostColliders.Add(baseCollider);
+            }
+            foreach (BoxCollider2D buttonCollider in buttonColliders)
+            {
+                if (buttonCollider != null && !hostColliders.Contains(buttonCollider))
+                    hostColliders.Add(buttonCollider);
+            }
+
+            foreach (Collider2D hostCollider in hostColliders)
+            {
+                if (hostCollider == null)
+                    continue;
+
+                foreach (Collider2D payloadCollider in payloadColliders)
+                {
+                    if (payloadCollider == null || payloadCollider == hostCollider)
+                        continue;
+
+                    bool wasIgnored = Physics2D.GetIgnoreCollision(hostCollider, payloadCollider);
+                    link.HeadCollisionStates.Add(new ColliderIgnoreState
+                    {
+                        HostCollider = hostCollider,
+                        PayloadCollider = payloadCollider,
+                        WasIgnored = wasIgnored
+                    });
+                    Physics2D.IgnoreCollision(hostCollider, payloadCollider, true);
+                }
+            }
+
+            // IMPORTANT: do not call Placeable.AttachPiece and do not merge groups.
+            // That would make UCH remove the root from its original group. Only
+            // the Transform is parented temporarily; ParentPiece and Group stay as-is.
+            mobileRoot.transform.SetParent(basePlaceable.transform, true);
+            movingPieces.Add(link);
+            SyncIndependentGroupBodies(mobileRoot);
+            Physics2D.SyncTransforms();
+            return true;
+        }
+
+        private void RestoreIndependentGroupHeadCollisions(MovingPieceLink link)
+        {
+            if (link == null || link.HeadCollisionStates == null)
+                return;
+
+            foreach (ColliderIgnoreState state in link.HeadCollisionStates)
+            {
+                if (state != null && state.HostCollider != null && state.PayloadCollider != null)
+                    Physics2D.IgnoreCollision(state.HostCollider, state.PayloadCollider, state.WasIgnored);
+            }
+            link.HeadCollisionStates.Clear();
+        }
+
+        private static void SyncIndependentGroupBodies(Placeable root)
+        {
+            if (root == null)
+                return;
+
+            Rigidbody2D[] bodies = root.GetComponentsInChildren<Rigidbody2D>(true);
+            foreach (Rigidbody2D body in bodies)
+            {
+                if (body != null)
+                    body.position = body.transform.position;
+            }
+        }
+
+        private void RestoreIndependentMobileGroup(MovingPieceLink link)
+        {
+            Placeable piece = link != null ? link.Piece : null;
+            if (piece == null)
+                return;
+
+            piece.transform.SetParent(link.OriginalParent, true);
+            piece.relativeAttachPosition = link.OriginalRelativeAttachPosition;
+            RestoreIndependentGroupHeadCollisions(link);
+            SyncIndependentGroupBodies(piece);
+        }
+
         private static bool HasDirectAttachmentLink(AttachmentGroup group, Placeable a, Placeable b)
         {
             if (group == null || a == null || b == null)
@@ -658,7 +843,7 @@ namespace PistonBlockMod.Core
             List<MovingPieceLink> roots = new List<MovingPieceLink>();
             foreach (MovingPieceLink link in movingPieces)
             {
-                if (link != null && link.AttachmentRoot && link.Piece != null)
+                if (link != null && link.AttachmentRoot && !link.IndependentMobileGroup && link.Piece != null)
                     roots.Add(link);
             }
 
@@ -783,7 +968,7 @@ namespace PistonBlockMod.Core
                 for (int i = 0; i < movingPieces.Count; i++)
                 {
                     if (movingPieces[i].Piece != null
-                        && movingPieces[i].Piece.ParentPiece == basePlaceable
+                        && IsMovingLinkAttachedToThisPiston(movingPieces[i])
                         && movingPieces[i].Permanent)
                         return true;
                 }
@@ -796,18 +981,35 @@ namespace PistonBlockMod.Core
             for (int i = 0; i < movingPieces.Count; i++)
             {
                 if (movingPieces[i].Piece != null
-                    && movingPieces[i].Piece.ParentPiece == basePlaceable
+                    && IsMovingLinkAttachedToThisPiston(movingPieces[i])
                     && !movingPieces[i].Permanent)
                     return true;
             }
             return false;
         }
 
+        private bool IsMovingLinkAttachedToThisPiston(MovingPieceLink link)
+        {
+            if (link == null || link.Piece == null)
+                return false;
+            if (link.IndependentMobileGroup)
+                return link.Piece.transform.IsChildOf(basePlaceable.transform);
+            return link.Piece.ParentPiece == basePlaceable;
+        }
+
         private bool IsAlreadyAttached(Placeable piece)
         {
+            if (piece == null)
+                return false;
+
             for (int i = 0; i < movingPieces.Count; i++)
             {
-                if (movingPieces[i].Piece == piece && piece.ParentPiece == basePlaceable)
+                MovingPieceLink link = movingPieces[i];
+                if (link.Piece == piece && IsMovingLinkAttachedToThisPiston(link))
+                    return true;
+                if (link.IndependentMobileGroup && link.Piece != null
+                    && piece.transform.IsChildOf(link.Piece.transform)
+                    && IsMovingLinkAttachedToThisPiston(link))
                     return true;
             }
             return false;
@@ -819,7 +1021,33 @@ namespace PistonBlockMod.Core
             {
                 MovingPieceLink link = movingPieces[i];
                 Placeable piece = link.Piece;
-                if (piece == null || piece.ParentPiece != basePlaceable)
+                if (piece == null)
+                {
+                    movingPieces.RemoveAt(i);
+                    continue;
+                }
+
+                if (link.IndependentMobileGroup)
+                {
+                    // The separate group root stays outside the host AttachmentGroup.
+                    // Only its Transform follows the head; its own Group, ParentPiece
+                    // and controller remain intact throughout the temporary carry.
+                    if (!piece.transform.IsChildOf(basePlaceable.transform)
+                        || piece.ParentPiece != link.OriginalParentPiece
+                        || (piece.Group != null && piece.Group.TopParent != piece))
+                    {
+                        RestoreIndependentMobileGroup(link);
+                        movingPieces.RemoveAt(i);
+                        continue;
+                    }
+
+                    piece.transform.position = headTransform.TransformPoint(link.HeadLocalPosition);
+                    piece.transform.rotation = headTransform.rotation * link.HeadLocalRotation;
+                    SyncIndependentGroupBodies(piece);
+                    continue;
+                }
+
+                if (piece.ParentPiece != basePlaceable)
                 {
                     // The game may detach a cover/payload if the player picks it up.
                     // Once the native parent relationship is gone, stop moving it.
@@ -839,6 +1067,37 @@ namespace PistonBlockMod.Core
                     if (body != null)
                         body.position = body.transform.position;
                 }
+            }
+        }
+
+        private void SyncIndependentMobileGroupsToHead()
+        {
+            for (int i = movingPieces.Count - 1; i >= 0; i--)
+            {
+                MovingPieceLink link = movingPieces[i];
+                if (link == null || !link.IndependentMobileGroup)
+                    continue;
+
+                Placeable piece = link.Piece;
+                if (piece == null)
+                {
+                    RestoreIndependentMobileGroup(link);
+                    movingPieces.RemoveAt(i);
+                    continue;
+                }
+
+                if (!piece.transform.IsChildOf(basePlaceable.transform)
+                    || piece.ParentPiece != link.OriginalParentPiece
+                    || (piece.Group != null && piece.Group.TopParent != piece))
+                {
+                    RestoreIndependentMobileGroup(link);
+                    movingPieces.RemoveAt(i);
+                    continue;
+                }
+
+                piece.transform.position = headTransform.TransformPoint(link.HeadLocalPosition);
+                piece.transform.rotation = headTransform.rotation * link.HeadLocalRotation;
+                SyncIndependentGroupBodies(piece);
             }
         }
 
@@ -1014,7 +1273,7 @@ namespace PistonBlockMod.Core
             for (int i = 0; i < movingPieces.Count; i++)
             {
                 MovingPieceLink link = movingPieces[i];
-                if (link.Piece == null || link.Piece.ParentPiece != basePlaceable)
+                if (link.Piece == null || !IsMovingLinkAttachedToThisPiston(link))
                     continue;
 
                 bounds.Encapsulate(GetColliderBounds(link.Piece.transform));
@@ -1071,6 +1330,26 @@ namespace PistonBlockMod.Core
             }
             if (selected.Count == 0)
                 return;
+
+            // Independent mobile groups were never merged into basePlaceable.Group.
+            // Restore their original Transform parent directly and leave their
+            // own UCH AttachmentGroup completely untouched.
+            for (int i = selected.Count - 1; i >= 0; i--)
+            {
+                MovingPieceLink link = selected[i];
+                if (!link.IndependentMobileGroup)
+                    continue;
+
+                RestoreIndependentMobileGroup(link);
+                movingPieces.Remove(link);
+                selected.RemoveAt(i);
+            }
+
+            if (selected.Count == 0)
+            {
+                Physics2D.SyncTransforms();
+                return;
+            }
 
             MovingPieceLink rootLink = null;
             foreach (MovingPieceLink link in selected)

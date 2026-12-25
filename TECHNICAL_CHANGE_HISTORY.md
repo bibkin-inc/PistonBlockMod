@@ -1,148 +1,90 @@
-# PistonBlockMod — техническая история изменений
+# PistonBlockMod — technical change history and do-not-repeat notes
 
-**Текущая рабочая база:** 1.3.2  
-**Назначение:** сохранить технические причины изменений, подтверждённые регрессии и решения, которые не следует повторять вслепую.
+Purpose: preserve the technical reasoning behind regressions and fixes so future changes do not reintroduce known problems. User-confirmed behavior is distinguished from hypotheses and unverified work.
 
-Документ дополняет GDD. GDD описывает желаемое поведение; этот файл объясняет, какие технические подходы уже пробовали и к чему они приводили.
+## Current base
 
-## 1. Правила, которые нужно сохранять
+- `1.3.2` is the user-confirmed working base for ordinary ClassicPiston honey attachment and pickup: honey attachment works and picking up a block from a honey chain no longer crashes.
+- The remaining reported issue is specific to `ClassicPistonBlock_5`: it sometimes fails to return another piston after pushing it.
+- `1.3.4` is an experimental targeted fix for this long-piston-only case. It is not yet user-tested.
 
-### 1.1 Не делать головку отдельным Placeable
+## Confirmed and important implementation decisions
 
-У `ClassicPistonBlock` только основание является самостоятельным `Placeable`. Головка и шток — дочерние GameObject с собственной визуальной/физической частью головки, но без собственного `Placeable`, `PlaceableMetadata`, сетевого ID или записи в общем списке игровых блоков.
+### Mobile root vs. ordinary group members (1.3.2)
 
-**Не повторять:** не добавлять на головку второй `Placeable`, не регистрировать её как отдельный CustomBlock и не создавать отдельный сетевой объект ради удобства перемещения. Это меняет структуру, которую ожидает UCH, и затрагивает приклеивание/подбор.
+- Only the actual root `Placeable` of a ClassicPiston mobile group should report the piston as `IsMobileBlock`.
+- Ordinary blocks in the group inherit movement through UCH's native `ParentPiece` / `GetPhysicsModifiers` path. They should not each claim to be separate mobile roots.
+- This change stopped the crash when picking up ordinary blocks from honey chains; the user confirmed it works.
+- Do not broaden `IsMobileBlock` back to all blocks in the group. Do not remove or casually rewrite the 1.3.2 `IsMobileRootSurface` rule.
 
-### 1.2 Не объявлять каждый элемент AttachmentGroup мобильным корнем
+### Why not merge two independent mobile AttachmentGroups
 
-В 1.3.2 разделены два разных смысла физического движения:
+- UCH `AttachmentGroup.MergeGroups(g1,g2)` returns `null` if both groups have different non-null `TopParent` roots.
+- A long piston pushing a second piston can therefore move it physically but fail to register it as return payload if the controller blindly tries to merge their groups.
+- Do not call `ForceAddLink`, `AddLink` or `MergeGroups` to force two independent mobile roots into one group. This can corrupt `TopParent`, ParentPiece parenting and later pickup/splitting.
 
-- `Placeable.GetPhysicsModifier()` используется UCH, в частности, для `IsMobileBlock` и определения мобильного корня.
-- `Placeable.GetPhysicsModifiers()` используется для получения набора физических модификаторов, в том числе движения поверхности.
+### Temporary carry design in 1.3.3/1.3.4 (unverified)
 
-Для `ClassicPistonBlock` мобильность в singular-запросе добавляется только для собственного базового `Placeable`, когда он является `AttachmentGroup.TopParent` (либо группа ещё не определила другой корень). Обычные приклеенные блоки не получают собственную независимую отметку мобильного корня; они наследуют движение через `ParentPiece`. В plural-запросе базовый поршень по-прежнему добавляет собственный `BaseMotion`, чтобы работала физика движения/перевозки.
+- Enabled only for `ClassicPistonBlock_5`.
+- When the target has its own `AttachmentGroup.TopParent`, the long piston temporarily reparents only that root's Unity Transform under the host base. It deliberately leaves the target's UCH `Group`, `TopParent` and `ParentPiece` graph unchanged.
+- Root position/rotation are maintained relative to the long piston head. Child objects continue to follow the target root.
+- The target's own Rigidbody2D positions are synchronized after the root Transform is moved.
+- Existing IgnoreCollision states between host head/base colliders and carried-group colliders are saved and restored rather than blindly set back to false.
+- The separate mobile group is always temporary payload, not a permanent cover.
+- This approach still requires in-game verification, especially a target piston with its own head extended and a target group that already has honey children.
 
-**Не повторять:** не возвращать поведение, при котором любой блок внутри `AttachmentGroup` или любой потомок Transform автоматически объявляется мобильным корнем. Не объединять два Harmony-пути в одну проверку без понимания, какой метод UCH вызывает для мобильности, а какой — для физики поверхности.
+### Physics controller lookup in 1.3.3/1.3.4
 
-### 1.3 Не добавлять глобальные события/синхронизацию без воспроизводимого сценария
+- UCH movement inheritance follows `Placeable.ParentPiece`, not arbitrary Unity Transform ancestry.
+- During independent carry, a target root's Transform becomes a child of the host piston, but its `ParentPiece` stays unchanged. `GetComponentInParent<ClassicPistonController>()` would then incorrectly discover the host controller for the carried root.
+- The 1.3.3 Harmony helper resolves controllers along the `ParentPiece` chain. This matches UCH's actual attachment hierarchy and lets the carried root keep its own controller.
+- Do not revert this to Transform-only lookup while the temporary independent-group parenting is used.
 
-В 1.3.0 добавлялись дополнительные глобальные `Physics2D.SyncTransforms()` и слушатель `StartPhaseEvent`, которые затрагивали все экземпляры ClassicPiston. В 1.3.1 эта часть была отменена, а жизненный цикл возвращён к варианту 1.2.9.
 
-**Не повторять:** не добавлять глобальный `StartPhaseEvent` или дополнительные вызовы `Physics2D.SyncTransforms()` во все моменты жизненного цикла лишь на основании предположения об устаревших коллайдерах. Любая такая правка должна иметь конкретный воспроизводимый баг и сравнительный тест группы приклеенных поршней.
+### Per-step contact registration in 1.3.4 (unverified)
 
-### 1.4 Не переписывать AttachmentGroup «упрощённо»
+- The long piston now performs a narrow front-face scan on each fixed update while extending, after it has pushed encountered objects and advanced the head by the same delta.
+- This scan is restricted to independent mobile groups (`AttachmentGroup.TopParent != null`, or a mobile Placeable with no group). Ordinary static blocks keep the prior endpoint-only capture behavior, avoiding a broad change to the one-cell piston or to static-block handling.
+- The purpose is to catch another piston at the moment it is contacted during the five-cell stroke. The previous endpoint-only scan could miss it if it was pushed but no longer occupied the small scan area at full extension.
+- This is not a confirmed fix until the user tests a target piston at several distances along the stroke, including one with its own honey group and its head extended.
 
-Работа с `AttachmentGroup`, `AttachmentLink`, `ParentPiece` и `TopParent` чувствительна к порядку операций. В 1.3.2 исправление подбора было достигнуто именно правильным разделением мобильного корня и добавочного движения, а не удалением всех связей или превращением каждого участника группы в мобильный объект.
+## Regressions and approaches to avoid
 
-**Не повторять:** не делать массовое `Group = null`, не переназначать `ParentPiece` у всей цепи и не переписывать `TopParent` без анализа ванильной последовательности `RemovePlaceable()` / `CleanBrokenLinks()` и тестов подбора.
+### 1.3.0 — global physics sync / StartPhaseEvent regression
 
-### 1.5 Не создавать неоднозначную ссылку `Object`
+- Added extra `StartPhaseEvent` listener and broader `Physics2D.SyncTransforms` calls to improve first detection.
+- User reported that chained pistons crashed on pickup and honey attachment stopped working.
+- 1.3.1 removed those additions and restored the earlier lifecycle path.
+- Do not reintroduce global start-phase collider enabling or broad per-piston synchronization without a specific reproduction and regression testing of honey groups and nested pistons.
 
-В проекте уже возникала ошибка компиляции из-за неоднозначности `Object` между `UnityEngine.Object` и `object`.
+### 1.3.1 — incomplete pickup correction
 
-**Не повторять:** при вызове статических методов Unity использовать `UnityEngine.Object` явно, если контекст содержит конкурирующие типы `Object`.
+- Honey sticking returned, but pickup of even an ordinary block from a chain still crashed.
+- This was fixed in 1.3.2 by correcting mobile-root classification. Do not assume the restored honey behavior alone is sufficient.
 
-### 1.6 Сохранять параметры сборки и проверять фактически загруженную версию
+### 1.2.8 — unsuccessful full-group rewrite
 
-- В `.csproj` должен оставаться `<DeployToProfile>true</DeployToProfile>`.
-- `BepInExDir` должен указывать на профиль r2modman, которым действительно запускается UCH.
-- В исходных ZIP DLL не включается; сборка выполняется на машине с установленными зависимостями.
-- Перед выводом о баге нужно убедиться, что тестируется ожидаемая версия плагина. В прошлых проверках пользователь позднее уточнил, что, вероятно, тестировал 1.2.4 или 1.2.7, хотя обсуждение шло о более новой версии.
+- Attempted to move whole honey AttachmentGroups and rebuild links after release.
+- User reported that this did not fix the requested behavior. Do not copy its group-rebuild approach forward as a known-good solution without testing.
 
-**Не повторять:** не объявлять новую правку неработающей, пока не подтверждено, что игра загрузила именно собранную версию. Не удалять `DeployToProfile=true` при обновлении проекта.
+### 1.2.5 / 1.2.6 — movement regression / rollback
 
-### 1.7 Не переименовывать существующие блоки без запроса
+- Experimental mobile-state and shaft-collider changes in 1.2.5 caused pushing regressions.
+- 1.2.6 rolled those changes back and restored the preferred 1.2.4 behavior.
+- Avoid speculative collider and mobile classification changes that affect all piston types when the bug is isolated to one variant.
 
-Сохранять точные имена: `PistonBlock`, `TriggerPistonBlock`, `ClassicPistonBlock`, `ClassicPistonBlock_2`, `ClassicPistonBlock_5`.
+### Version/deployment pitfalls
 
-## 2. История версий и экспериментов
+- A ZIP or build number does not prove that the same DLL was loaded in the game. Previous tests were confusing because `DeployToProfile=true` was missing in one delivered project; the user could still be running an older profile DLL.
+- Keep `<DeployToProfile>true</DeployToProfile>` in the project and verify `BepInExDir` points to the active r2modman profile.
+- On each test, confirm the plugin version in the BepInEx log if available. If Player.log does not record a crash, do not assume absence of an error message proves the attempted DLL loaded.
 
-### 1.2.4 — важная рабочая точка для ClassicPiston
+## Safe rules for future edits
 
-- Считалась пользователем относительно удачной основой.
-- В ней было важно хранение положения головки относительно текущего основания, а не только в мировых координатах.
-- Поведение при внешнем перемещении основания другим поршнем было лучше, чем в некоторых следующих экспериментах.
-- Позднее пользователь просил возвращаться к 1.2.4 как к базе, когда более поздняя тестовая правка ломала толкание.
-
-**Вывод:** не считать старые версии автоматически хуже только потому, что номер меньше; 1.2.4 — контрольная историческая точка для сравнения координат и движения.
-
-### 1.2.5 — эксперимент, который привёл к регрессии
-
-- Проверялись изменения мобильности и коллайдера штока.
-- В результате поведение толкания ухудшилось; пользователь сообщил, что поршень перестал нормально толкать.
-
-**Не повторять:** не добавлять изменения коллайдера штока/мобильности, не проверив отдельно прохождение через блок и сохранение положения сдвинутых блоков.
-
-### 1.2.6 — возврат к поведению 1.2.4
-
-- Откатил экспериментальные изменения 1.2.5.
-- Вернул логику, близкую к 1.2.4, включая локальное положение головки и поведение накладки 1×1.
-
-### 1.2.7 — развитие мёдовой логики ClassicPiston
-
-- Развивалась интеграция ClassicPiston с мобильными группами UCH и головкой.
-- При этом оставались вопросы с захватом/возвратом сложных мёдовых цепей и выбором корня группы.
-- В последующей переписке пользователь уточнил, что некоторые ранние неудачные проверки могли выполняться не на актуальном архиве, а на 1.2.4 или 1.2.7. Поэтому нельзя приписывать каждому раннему отрицательному результату точную версию без проверки загруженного плагина.
-
-### 1.2.8 — эксперимент с перемещением целых медовых групп
-
-- Добавлялось перемещение всей `AttachmentGroup` вместо отдельных `Transform`, чтобы не сдвигать дочерние блоки дважды и не оставлять части цепи позади.
-- Добавлялось отслеживание новых блоков, приклеенных к захваченному payload.
-- Пересборка группы при отпускании меняла порядок отделения payload и восстановления внутренних связей.
-- Первые сообщения о неудаче с этим экспериментом оказались неоднозначны по фактически тестировавшейся версии; поэтому 1.2.8 нельзя использовать как надёжный вывод о том, что все эти идеи неверны.
-
-**Вывод:** идеи группового движения остаются частью линии 1.3.2, но нельзя возвращать старую пересборку группы или менять её порядок без теста на актуальной базе.
-
-### 1.2.9 — диагностический вариант без липкой головки
-
-- Добавлен отдельный `ClassicPistonBlock_2`.
-- Обычный `ClassicPistonBlock` сохранил липкое поведение.
-- Пользователь позднее подтвердил, что 1.2.9 в целом работала, хотя в плотных конструкциях из нескольких поршней оставались небольшие нюансы.
-- В обсуждении было выяснено, что часть предыдущих проверок могла фактически проводиться на более старой версии; это важно учитывать при интерпретации результатов.
-
-### 1.3.0 — пятиблочный вариант и неудачная глобальная синхронизация
-
-- Добавлен `ClassicPistonBlock_5` с ходом 5 клеток и Ease-In-Out.
-- Дополнительно добавлялись вызовы `Physics2D.SyncTransforms()` и слушатель `StartPhaseEvent`.
-- Эти глобальные изменения были отменены в 1.3.1; точную причинность каждой отдельной регрессии не следует считать доказанной, но этот подход признан рискованным.
-
-**Не повторять:** не переносить глобальную синхронизацию/обработчик StartPhaseEvent обратно в рабочую базу без отдельного доказательства необходимости.
-
-### 1.3.1 — откат глобальных изменений
-
-- Сохранены `ClassicPistonBlock_5` и `ClassicPistonBlock_2`.
-- Удалены дополнительные глобальные вызовы синхронизации и StartPhaseEvent из 1.3.0.
-- Восстановлен более привычный жизненный цикл ClassicPiston из 1.2.9.
-- После этого мёд снова приклеивался, но оставался вылет при подборе блока, входившего в мёдовую цепь.
-
-### 1.3.2 — текущая рабочая база и подтверждённое исправление
-
-- Исправлена Harmony-логика в `PistonPhysicsPatch.cs`.
-- Разделены `GetPhysicsModifiers()` (физическое движение поверхности) и `GetPhysicsModifier()` (мобильная классификация `IsMobileBlock`).
-- Только корневой `Placeable` группы ClassicPiston сообщает себя мобильным для UCH.
-- Остальные обычные блоки не получают отдельную мобильную классификацию и наследуют движение через `ParentPiece`.
-- Вложенный ClassicPiston может добавлять собственный motion modifier в plural-запросе, но не становится вторым мобильным корнем.
-- Пользователь подтвердил: мёд приклеивается нормально; подбор блока из мёдовой цепи больше не вызывает вылет; все варианты поршней этой версии проверены; серьёзных текущих проблем не обнаружено.
-
-**Вывод:** 1.3.2 — рабочая база. Не откатывать исправление mobile-root classification.
-
-## 3. Проверка перед любой будущей правкой
-
-1. Зафиксировать активную версию плагина до начала теста.
-2. Воспроизвести один конкретный сценарий на чистой 1.3.2.
-3. Сохранить копию рабочей 1.3.2 и работать в отдельной ветке/папке.
-4. Указать, какие классы и методы меняются и почему.
-5. Не менять одновременно регистрацию, мобильность, группы, коллайдеры и движение — одна причина за итерацию.
-6. После изменения проверить: приклеивание мёда; подбор обычного блока из цепи; перенос поршня в составе группы; все пять вариантов; расположение нескольких поршней в ряд и перпендикулярно.
-7. Если тест не воспроизводится, не делать следующий рефакторинг на основании предположения.
-8. Вернуть рабочую 1.3.2, если регрессия затрагивает приклеивание или подбор.
-
-## 4. Текущие известные нюансы
-
-- Ранее упоминались небольшие проблемы в плотных конструкциях из нескольких поршней, стоящих в ряд и боком/перпендикулярно. На момент подтверждения 1.3.2 серьёзных проблем пользователь не нашёл; конкретный актуальный сценарий не зафиксирован.
-- `Player.log` при некоторых прежних вылетах не содержал новой информации. Не требовать его как обязательное условие, если он снова пустой; при необходимости добавлять отдельную диагностическую запись в мод, но только в тестовой сборке.
-- Нельзя объявлять все потенциальные комбинации протестированными сверх того, что пользователь подтвердил: пользователь сообщил, что проверил все варианты поршней в 1.3.2, но отдельная матрица сценариев/ориентаций не была приложена.
-
----
-
-**Приоритет:** сохранять рабочую 1.3.2; не делать рефакторинг мобильности, `AttachmentGroup` и жизненного цикла без воспроизводимого бага.
+1. Treat 1.3.2 as the baseline for ordinary one-cell piston behavior and group pickup.
+2. Keep long-piston-specific behavior behind a property enabled only by `ClassicPistonBlock_5`.
+3. Do not merge independent mobile `AttachmentGroup` roots by force.
+4. Keep `Group` and `ParentPiece` unchanged while a separate mobile group is temporarily carried; restore the original Transform parent and collision states on release.
+5. If changing physics lookup, follow the actual UCH `ParentPiece` chain and test both root and nested piston controllers.
+6. After any change, test: ordinary block pickup, a honey group pickup, long piston pulling another piston, target piston with its own head extended, and post-release activation/pickup.
+7. Do not mark a change fixed until the user confirms the in-game test.
