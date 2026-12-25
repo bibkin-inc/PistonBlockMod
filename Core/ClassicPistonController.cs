@@ -56,7 +56,6 @@ namespace PistonBlockMod.Core
         private bool stickyFaceCovered;
         private bool paused;
         private bool registeredPauseListener;
-        private bool registeredStartPhaseListener;
         private float pauseStartedAt;
         private Vector3 movementStartLocalPosition;
         private float movementElapsed;
@@ -133,15 +132,12 @@ namespace PistonBlockMod.Core
                 ResetHeadMotionTracking();
             }
             UpdateRod();
-            Physics2D.SyncTransforms();
         }
 
         private void OnDestroy()
         {
             if (registeredPauseListener)
                 GameEventManager.ChangeListener<PauseEvent>(this, false);
-            if (registeredStartPhaseListener)
-                GameEventManager.ChangeListener<StartPhaseEvent>(this, false);
             DetachAllMovingPieces();
             headVelocity = Vector2.zero;
             GetPlatformMotionModifier();
@@ -225,20 +221,10 @@ namespace PistonBlockMod.Core
             movementElapsed = 0f;
             movementDuration = 0f;
             UpdateRod();
-            // Placeable.Place and CustomBlocks callbacks can change the base,
-            // child head and colliders in the same frame. Flush those Transform
-            // changes before UCH or this controller performs overlap queries.
-            Physics2D.SyncTransforms();
-
             if (!registeredPauseListener)
             {
                 GameEventManager.ChangeListener<PauseEvent>(this, true);
                 registeredPauseListener = true;
-            }
-            if (!registeredStartPhaseListener)
-            {
-                GameEventManager.ChangeListener<StartPhaseEvent>(this, true);
-                registeredStartPhaseListener = true;
             }
         }
 
@@ -480,9 +466,6 @@ namespace PistonBlockMod.Core
             if (permanentCoverExists || HasTemporaryAttachment())
                 return true;
 
-            // Force Unity's 2D broadphase to see the just-placed/rotated head
-            // and neighboring blocks before searching for the sticky payload.
-            Physics2D.SyncTransforms();
             Vector2 direction = transform.up;
             float angle = transform.eulerAngles.z;
             Vector2 center = (Vector2)headTransform.position + direction * 0.22f;
@@ -861,10 +844,6 @@ namespace PistonBlockMod.Core
 
         private void PushBlocksAhead(Vector2 delta)
         {
-            // Other pistons may have moved neighboring Placeables earlier in
-            // this physics frame. Sync before querying so the first activation
-            // sees the same collider positions as later activations.
-            Physics2D.SyncTransforms();
             Vector2 direction = delta.normalized;
             Vector2 perpendicular = new Vector2(-direction.y, direction.x);
             Bounds movingBounds = GetMovingAssemblyBounds();
@@ -1346,21 +1325,30 @@ namespace PistonBlockMod.Core
             rodRenderer.transform.localScale = new Vector3(0.22f, Mathf.Max(extension, 0.01f), 1f);
         }
 
+        // True only for this controller's own Placeable. Other blocks in the
+        // same UCH AttachmentGroup inherit this motion through ParentPiece and
+        // GetPhysicsModifiers; they must NOT independently report IsMobileBlock.
         public bool IsMovingSurface(Placeable placeable)
         {
-            if (placeable == null || basePlaceable == null
-                || !basePlaceable.Placed || basePlaceable.PickedUp || basePlaceable.Placing)
+            return placeable != null
+                && basePlaceable != null
+                && placeable == basePlaceable
+                && basePlaceable.Placed
+                && !basePlaceable.PickedUp
+                && !basePlaceable.Placing;
+        }
+
+        // UCH's AttachmentGroup expects one mobile root per attached group.
+        // A ClassicPiston nested under another mobile Placeable can still add
+        // its own motion to GetPhysicsModifiers (for the player standing on it),
+        // but it must not become a second mobile root during group split/pickup.
+        public bool IsMobileRootSurface(Placeable placeable)
+        {
+            if (!IsMovingSurface(placeable))
                 return false;
 
-            // HoneyPiece checks IsMobileBlock during placement. Keep this piston
-            // classified as mobile while idle as well; its BaseMotion magnitude
-            // remains zero unless the head/base actually moves.
-            if (placeable == basePlaceable || placeable.transform.IsChildOf(basePlaceable.transform))
-                return true;
-
-            return basePlaceable.Group != null
-                && placeable.Group == basePlaceable.Group
-                && basePlaceable.Group.IsConnected(placeable) != null;
+            AttachmentGroup group = basePlaceable.Group;
+            return group == null || group.TopParent == null || group.TopParent == basePlaceable;
         }
 
         public PhysicsModifier GetPlatformMotionModifier()
@@ -1428,26 +1416,6 @@ namespace PistonBlockMod.Core
 
         public void handleEvent(global::GameEvent.GameEvent e)
         {
-            StartPhaseEvent startPhaseEvent = e as StartPhaseEvent;
-            if (startPhaseEvent != null)
-            {
-                if (startPhaseEvent.Phase == GameControl.GamePhase.PLAY
-                    || startPhaseEvent.Phase == GameControl.GamePhase.SUDDENDEATH)
-                {
-                    // Prime the base/head bodies and the 2D broadphase at the
-                    // beginning of gameplay. This avoids requiring a manual
-                    // first press on each piston to refresh its collider state.
-                    if (headTransform != null && headBody != null)
-                        headBody.position = headTransform.position;
-                    if (headCollider != null && basePlaceable != null)
-                        headCollider.enabled = basePlaceable.Placed && !basePlaceable.PickedUp && !basePlaceable.Placing;
-                    IgnoreInternalHeadCollisions();
-                    Physics2D.SyncTransforms();
-                    ResetHeadMotionTracking();
-                }
-                return;
-            }
-
             PauseEvent pauseEvent = e as PauseEvent;
             if (pauseEvent == null)
                 return;

@@ -8,20 +8,33 @@ namespace PistonBlockMod.Core
     // by vanilla MovingPlatform.
     internal static class PistonPhysicsPatchHelper
     {
-        internal static void AddMotion(Placeable placeable, ref PhysicsModifier[] result)
+        internal static void AddMotion(Placeable placeable, ref PhysicsModifier[] result, bool mobileClassification)
         {
             if (placeable == null)
                 return;
 
             PhysicsModifier motion = null;
-
             ClassicPistonController classic = placeable.GetComponentInParent<ClassicPistonController>();
-            if (classic != null && classic.IsMovingSurface(placeable))
-                motion = classic.GetPlatformMotionModifier();
+            PistonController platform = null;
 
-            if (motion == null)
+            if (classic != null)
             {
-                PistonController platform = placeable.GetComponentInParent<PistonController>();
+                bool shouldAdd = mobileClassification
+                    ? classic.IsMobileRootSurface(placeable)
+                    : classic.IsMovingSurface(placeable);
+
+                if (shouldAdd)
+                    motion = classic.GetPlatformMotionModifier();
+
+                // A child Placeable already inherits its parent's motion through
+                // vanilla GetPhysicsModifiers(). Do not add the same piston as
+                // another mobile source to every node in its AttachmentGroup.
+                if (motion == null)
+                    return;
+            }
+            else
+            {
+                platform = placeable.GetComponentInParent<PistonController>();
                 if (platform != null)
                     motion = platform.GetPlatformMotionModifier();
             }
@@ -31,13 +44,10 @@ namespace PistonBlockMod.Core
 
             if (result == null || result.Length == 0)
             {
-                if (classic != null && classic.IsMovingSurface(placeable))
+                if (classic != null)
                     result = classic.GetPlatformMotionModifiers();
                 else
-                {
-                    PistonController platform = placeable.GetComponentInParent<PistonController>();
                     result = platform != null ? platform.GetPlatformMotionModifiers() : new[] { motion };
-                }
                 return;
             }
 
@@ -62,7 +72,10 @@ namespace PistonBlockMod.Core
         [HarmonyPostfix]
         private static void Postfix(Placeable __instance, ref PhysicsModifier[] __result)
         {
-            PistonPhysicsPatchHelper.AddMotion(__instance, ref __result);
+            // Plural query is used for surface/player motion. Attached pieces
+            // inherit from their parent; a nested piston base also contributes
+            // its own head motion without becoming another AttachmentGroup root.
+            PistonPhysicsPatchHelper.AddMotion(__instance, ref __result, mobileClassification: false);
         }
     }
 
@@ -72,7 +85,9 @@ namespace PistonBlockMod.Core
         [HarmonyPostfix]
         private static void Postfix(Placeable __instance, ref PhysicsModifier[] __result)
         {
-            PistonPhysicsPatchHelper.AddMotion(__instance, ref __result);
+            // Singular query is used by Placeable.IsMobileBlock. Only the
+            // AttachmentGroup TopParent should report the piston as mobile.
+            PistonPhysicsPatchHelper.AddMotion(__instance, ref __result, mobileClassification: true);
         }
     }
 }

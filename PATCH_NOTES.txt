@@ -1,17 +1,22 @@
-PistonBlockMod 1.3.0 — five-cell ClassicPiston variant and first-use physics sync
+PistonBlockMod 1.3.2 — release-source package
 
-Added:
-- `ClassicPistonBlock_5`, a separate sticky variant with a 5-cell stroke.
-- SmoothStep/Ease-In-Out movement for `ClassicPistonBlock_5`; `moveSpeed` acts as the maximum speed around the middle of the stroke.
-- Initial 2D physics synchronization after placement, on entry to PLAY/SUDDENDEATH, and immediately before overlap-based block searches.
-- StartPhaseEvent listener registration and cleanup for ClassicPiston controllers.
+Runtime source:
+- No gameplay code changes in this release-preparation package. Plugin metadata remains 1.3.2.
+- The package preserves the tested 1.3.2 fix that limits mobile classification to the ClassicPiston AttachmentGroup root while keeping the surface-motion modifier separate.
+- All five custom blocks remain registered.
 
-Unchanged:
-- `ClassicPistonBlock` remains sticky and retains its 1-cell stroke.
-- `ClassicPistonBlock_2` remains the non-sticky diagnostic variant with a 1-cell stroke.
-- `PistonBlock` and `TriggerPistonBlock` are not changed.
-- `<DeployToProfile>true</DeployToProfile>` remains enabled; builds copy the DLL into the configured BepInEx profile.
+Documentation:
+- Updated README to version 1.3.2.
+- Added the current GDD: PistonBlockMod_GDD_1.3.2.md.
+- Added TECHNICAL_CHANGE_HISTORY.md with version history, regressions, and approaches not to repeat.
+- Added RELEASE_CHECKLIST.md and updated the ClassicPiston regression checklist.
+
+Build:
+- Target framework: net48.
+- DeployToProfile=true retained.
+- ZIP contains source and embedded PNG assets, not a compiled DLL.
 
 Validation:
-- Source and project configuration reviewed; ZIP integrity will be checked.
-- No C# compiler/.NET SDK is available in this environment, so compilation and in-game physics behavior are not claimed as verified.
+- User has confirmed in-game testing of all piston variants in 1.3.2, normal honey attachment, and no repeat of the previous pickup crash.
+- This packaging pass checks source structure, plugin registration, resource references, project XML, deploy flag, and ZIP integrity.
+- No .NET/MSBuild compiler is available in this environment; no new DLL compilation is claimed.
